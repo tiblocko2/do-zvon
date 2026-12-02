@@ -1,13 +1,22 @@
 services:
   branch1:
     build: .
-    command: ["-listen", "0.0.0.0:5060", "-domain", "branch1.pbx.test"]
-    ports: ["127.0.0.1:15060:5060/udp"]
+    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch1.pbx.test"]
+    environment:
+      DO_ZVON_ADMIN_TOKEN: ${DO_ZVON_ADMIN_TOKEN:?Set admin token of at least 32 characters}
+    volumes: ["branch1-data:/data"]
+    ports: ["127.0.0.1:15060:5060/udp", "127.0.0.1:18080:8080"]
     mem_limit: 256m
     cpus: 1
   branch2:
     build: .
-    command: ["-listen", "0.0.0.0:5060", "-domain", "branch2.pbx.test"]
-    ports: ["127.0.0.1:25060:5060/udp"]
+    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch2.pbx.test"]
+    environment:
+      DO_ZVON_ADMIN_TOKEN: ${DO_ZVON_ADMIN_TOKEN:?Set admin token of at least 32 characters}
+    volumes: ["branch2-data:/data"]
+    ports: ["127.0.0.1:25060:5060/udp", "127.0.0.1:28080:8080"]
     mem_limit: 256m
     cpus: 1
+volumes:
+  branch1-data:
+  branch2-data:

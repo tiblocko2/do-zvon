@@ -1,1 +1,4 @@
 *.exe
+pbx-config.json
+pbx-config.json.tmp
+.env
