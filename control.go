@@ -1,0 +1,99 @@
+package main
+
+import (
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+//go:embed web/*
+var assets embed.FS
+
+type control struct {
+	mu       sync.RWMutex
+	Domain   string `json:"domain"`
+	path     string
+	requests atomic.Uint64
+	rejected atomic.Uint64
+}
+
+var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+func (c *control) domain() string { c.mu.RLock(); defer c.mu.RUnlock(); return c.Domain }
+func (c *control) save(domain string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	data, err := json.Marshal(struct {
+		Domain string `json:"domain"`
+	}{domain})
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(c.path+".tmp", data, 0600); err != nil {
+		return err
+	}
+	if err = os.Rename(c.path+".tmp", c.path); err != nil {
+		return err
+	}
+	c.Domain = domain
+	return nil
+}
+func (c *control) handler(token, sipAddress string) http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(assets, "web")
+	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(405)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"name": "do-zvon", "domain": c.domain(), "sip_address": sipAddress, "requests": c.requests.Load(), "rejected": c.rejected.Load(), "capabilities": map[string]bool{"options": true, "register": false, "calls": false, "recording": false, "event_logger": false}})
+	})
+	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			w.WriteHeader(405)
+			return
+		}
+		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			http.Error(w, "JSON required", 415)
+			return
+		}
+		var input struct {
+			Domain string `json:"domain"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&input); err != nil {
+			http.Error(w, "Invalid JSON", 400)
+			return
+		}
+		input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))
+		if len(input.Domain) > 253 || !domainPattern.MatchString(input.Domain) {
+			http.Error(w, "Invalid SIP domain", 400)
+			return
+		}
+		if err := c.save(input.Domain); err != nil {
+			http.Error(w, "Cannot persist configuration", 500)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Cache-Control", "no-store")
+		if strings.HasPrefix(r.URL.Path, "/api/") && (token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1) {
+			http.Error(w, "Unauthorized", 401)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}

@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"time"
 
 	"github.com/emiago/sipgo"
 	"github.com/emiago/sipgo/sip"
@@ -26,7 +29,24 @@ func response(req *sip.Request, domain string) *sip.Response {
 func main() {
 	addr := flag.String("listen", "127.0.0.1:5060", "SIP UDP address")
 	domain := flag.String("domain", "branch1.pbx.test", "allowed SIP domain")
+	webAddress := flag.String("http", "127.0.0.1:8080", "web control address")
+	configPath := flag.String("config", "pbx-config.json", "persistent configuration path")
 	flag.Parse()
+	c := &control{Domain: *domain, path: *configPath}
+	if data, err := os.ReadFile(*configPath); err == nil {
+		if err := json.Unmarshal(data, c); err != nil {
+			log.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
+		log.Fatal(err)
+	}
+	if !domainPattern.MatchString(c.domain()) {
+		log.Fatal("invalid SIP domain")
+	}
+	token := os.Getenv("DO_ZVON_ADMIN_TOKEN")
+	if len(token) < 32 {
+		log.Fatal("set DO_ZVON_ADMIN_TOKEN to at least 32 characters")
+	}
 	ua, err := sipgo.NewUA()
 	if err != nil {
 		log.Fatal(err)
@@ -37,7 +57,12 @@ func main() {
 		log.Fatal(err)
 	}
 	handler := func(req *sip.Request, tx sip.ServerTransaction) {
-		if err := tx.Respond(response(req, *domain)); err != nil {
+		c.requests.Add(1)
+		res := response(req, c.domain())
+		if res.StatusCode >= 400 {
+			c.rejected.Add(1)
+		}
+		if err := tx.Respond(res); err != nil {
 			log.Print(err)
 		}
 	}
@@ -46,6 +71,15 @@ func main() {
 	srv.OnInvite(handler)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	web := &http.Server{Addr: *webAddress, Handler: c.handler(token, *addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	go func() {
+		if err := web.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Print(err)
+			stop()
+		}
+	}()
+	defer web.Close()
+	log.Printf("do-zvon web: http://%s", *webAddress)
 	log.Printf("experimental SIP node %s domain=%s", *addr, *domain)
 	if err := srv.ListenAndServe(ctx, "udp", *addr); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
