@@ -1,0 +1,13 @@
+services:
+  branch1:
+    build: .
+    command: ["-listen", "0.0.0.0:5060", "-domain", "branch1.pbx.test"]
+    ports: ["127.0.0.1:15060:5060/udp"]
+    mem_limit: 256m
+    cpus: 1
+  branch2:
+    build: .
+    command: ["-listen", "0.0.0.0:5060", "-domain", "branch2.pbx.test"]
+    ports: ["127.0.0.1:25060:5060/udp"]
+    mem_limit: 256m
+    cpus: 1
