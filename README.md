@@ -248,3 +248,28 @@ G.711 при 20 ms: 160 байт аудио + 40 байт IPv4/UDP/RTP, то е�
 среднюю одновременность гарантированным максимумом. Минимальная цена аккаунта
 при целевой валовой марже m: выделенная месячная себестоимость / N / (1-m).
 Значения k, стоимости и маржи пока не измерены и не утверждены.
+
+## Карта проекта Graphify
+
+Для анализа зависимостей в Codex можно установить Graphify из соседнего
+каталога `..\graphify` (проверено с версией 0.9.130). Запустите из корня проекта
+в PowerShell при наличии Python.
+
+```powershell
+$venv = Join-Path $env:LOCALAPPDATA 'do-zvon\graphify'
+python -m venv $venv
+& "$venv\Scripts\python.exe" -m pip install ..\graphify
+& "$venv\Scripts\graphify.exe" install --project --platform agents
+```
+
+В новой сессии Codex попросите `$graphify` построить граф текущего каталога
+или обновить его с `--update`. Откройте `graphify-out/graph.html` в браузере.
+Рядом находятся отчёт `GRAPH_REPORT.md` и данные `graph.json`. Для поиска
+по готовому графу выполните в той же сессии PowerShell
+
+```powershell
+& "$venv\Scripts\graphify.exe" query "readPlan"
+```
+
+Локальная копия скилла и граф исключены из Git. Перед сборкой проверьте
+`.graphifyignore` и добавьте туда пути к нестандартным конфигурациям клиентов.

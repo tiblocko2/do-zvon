@@ -3,3 +3,5 @@ pbx-config.json
 pbx-config.json.tmp
 .env
 company.local.json
+graphify-out/
+.agents/skills/graphify/

@@ -1,0 +1,7 @@
+.env*
+pbx-config*.json*
+company.local.json
+*.pem
+*.key
+.agents/
+graphify-out/
