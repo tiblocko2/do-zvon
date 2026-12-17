@@ -1,0 +1,10 @@
+{
+  "company": { "id": "demo", "name": "Демо-компания" },
+  "account_limit": 100,
+  "branch_limit": 2,
+  "branches": [
+    { "id": "branch1", "name": "Филиал 1", "accounts": 60 },
+    { "id": "branch2", "name": "Филиал 2", "accounts": 40 }
+  ],
+  "modules": ["register", "calls"]
+}

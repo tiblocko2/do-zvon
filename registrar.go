@@ -29,6 +29,9 @@ func digestChallenge(realm, nonce string) *digest.Challenge {
 
 func (c *control) register(req *sip.Request, now time.Time) *sip.Response {
 	reply := func(code int, reason string) *sip.Response { return sip.NewResponseFromRequest(req, code, reason, nil) }
+	if !c.registrationEnabled() {
+		return reply(403, "Registration Disabled")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	to, from := req.To(), req.From()

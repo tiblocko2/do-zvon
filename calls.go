@@ -71,6 +71,9 @@ func (c *control) route(r *sip.Request, now time.Time) (binding, *sip.Response) 
 	fail := func(code int, msg string) (binding, *sip.Response) {
 		return binding{}, sip.NewResponseFromRequest(r, code, msg, nil)
 	}
+	if !c.callsEnabled() {
+		return fail(403, "Internal Calls Disabled")
+	}
 	from, to := r.From(), r.To()
 	if from == nil || to == nil || r.CallID() == nil || r.CSeq() == nil || !from.Params.Has("tag") || r.Contact() == nil {
 		return fail(400, "Bad Request")

@@ -1,19 +1,19 @@
 services:
   branch1:
     build: .
-    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch1.pbx.test", "-advertise", "127.0.0.1:15060", "-rtp-start", "16000", "-rtp-end", "16015"]
+    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch1.pbx.test", "-advertise", "127.0.0.1:15060", "-rtp-start", "16000", "-rtp-end", "16015", "-plan", "/company.json", "-company-id", "demo", "-branch-id", "branch1"]
     environment:
       DO_ZVON_ADMIN_TOKEN: ${DO_ZVON_ADMIN_TOKEN:?Set admin token of at least 32 characters}
-    volumes: ["branch1-data:/data"]
+    volumes: ["branch1-data:/data", "./company.example.json:/company.json:ro"]
     ports: ["127.0.0.1:15060:5060/udp", "127.0.0.1:18080:8080", "127.0.0.1:16000-16015:16000-16015/udp"]
     mem_limit: 256m
     cpus: 1
   branch2:
     build: .
-    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch2.pbx.test", "-advertise", "127.0.0.1:25060", "-rtp-start", "26000", "-rtp-end", "26015"]
+    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch2.pbx.test", "-advertise", "127.0.0.1:25060", "-rtp-start", "26000", "-rtp-end", "26015", "-plan", "/company.json", "-company-id", "demo", "-branch-id", "branch2"]
     environment:
       DO_ZVON_ADMIN_TOKEN: ${DO_ZVON_ADMIN_TOKEN:?Set admin token of at least 32 characters}
-    volumes: ["branch2-data:/data"]
+    volumes: ["branch2-data:/data", "./company.example.json:/company.json:ro"]
     ports: ["127.0.0.1:25060:5060/udp", "127.0.0.1:28080:8080", "127.0.0.1:26000-26015:26000-26015/udp"]
     mem_limit: 256m
     cpus: 1

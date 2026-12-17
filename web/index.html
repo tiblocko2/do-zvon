@@ -73,7 +73,10 @@
 
     <main>
       <header>
-        <h1 id="branch" tabindex="-1"></h1>
+        <div class="identity">
+          <p id="company" hidden></p>
+          <h1 id="branch" tabindex="-1"></h1>
+        </div>
         <span id="connection" class="status" role="status"></span>
       </header>
 
@@ -98,13 +101,15 @@
 
       <section id="accounts" tabindex="-1" class="panel">
         <div class="section-heading">
-          <h2>SIP-аккаунты</h2>
+          <h2>SIP-аккаунты <span id="quota"></span></h2>
           <button id="create" type="button">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg>
             Создать номер
           </button>
         </div>
-        <p>Один телефон на номер · UDP · Digest SHA-256</p>
+        <p id="allocation" hidden></p>
+        <p id="registration"></p>
+        <p id="quota-warning" role="status"></p>
         <p id="result" role="status"></p>
         <div id="numbers"></div>
         <template id="row">
@@ -160,7 +165,7 @@
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M3 5a2 2 0 0 1 2-2h3l2 5-2.5 2.5a15 15 0 0 0 6 6L16 14l5 2v3a2 2 0 0 1-2 2C10 21 3 14 3 5Z"/>
             </svg>
-            <div><h3>АТС</h3><p>Регистрация и внутренние вызовы со звуком G.711 через АТС</p></div>
+            <div><h3>Внутренние вызовы</h3><p>Звук G.711 через АТС</p></div>
             <span class="status" id="calls"></span>
           </li>
           <li>

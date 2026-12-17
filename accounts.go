@@ -64,11 +64,15 @@ func (c *control) writeAccount(w http.ResponseWriter, r *http.Request) {
 	defer c.mu.Unlock()
 	_, exists := c.Accounts[n]
 	if r.Method == "POST" {
+		if !c.registrationEnabled() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if exists {
 			w.WriteHeader(409)
 			return
 		}
-		if len(c.Accounts) >= 1000 {
+		if len(c.Accounts) >= c.accountLimit() {
 			w.WriteHeader(422)
 			return
 		}

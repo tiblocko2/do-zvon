@@ -2,3 +2,4 @@
 pbx-config.json
 pbx-config.json.tmp
 .env
+company.local.json

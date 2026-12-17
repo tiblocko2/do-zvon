@@ -34,6 +34,9 @@ func main() {
 	domain := flag.String("domain", "branch1.pbx.test", "allowed SIP domain")
 	webAddress := flag.String("http", "127.0.0.1:8080", "web control address")
 	configPath := flag.String("config", "pbx-config.json", "persistent configuration path")
+	planPath := flag.String("plan", "", "read-only company plan JSON")
+	companyID := flag.String("company-id", "", "company identifier in the plan")
+	branchID := flag.String("branch-id", "", "branch identifier in the plan")
 	flag.Parse()
 	c := &control{Domain: *domain, path: *configPath}
 	if data, err := os.ReadFile(*configPath); err == nil {
@@ -49,6 +52,13 @@ func main() {
 	token := os.Getenv("DO_ZVON_ADMIN_TOKEN")
 	if len(token) < 32 {
 		log.Fatal("set DO_ZVON_ADMIN_TOKEN to at least 32 characters")
+	}
+	allocation, err := readPlan(*planPath, *companyID, *branchID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := c.bind(allocation); err != nil {
+		log.Fatal(err)
 	}
 	ua, err := sipgo.NewUA()
 	if err != nil {

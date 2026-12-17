@@ -80,7 +80,7 @@ button {
 }
 button:hover { background: #99f4d2; }
 button:active { background: #5ad3a7; }
-button:disabled { opacity: .65; cursor: progress; }
+button:disabled { opacity: .65; cursor: not-allowed; }
 button.secondary { background: var(--raised); color: var(--text); border: 1px solid var(--line); }
 button.secondary:hover { background: #353a3e; }
 #auth-error, #message, #account-error, #result { color: var(--error); margin-top: 12px; }
@@ -144,6 +144,8 @@ nav a[aria-current] svg { color: var(--mint); }
 }
 header, .section-heading { justify-content: space-between; flex-wrap: wrap; }
 header { margin-bottom: 8px; }
+.identity { min-width: 0; overflow-wrap: anywhere; }
+#company { margin-bottom: 4px; }
 .status, .refresh { gap: 8px; font-size: 14px; color: var(--muted); }
 .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .status.active { color: var(--mint); }
@@ -168,7 +170,9 @@ li p { margin-top: 4px; }
 
 /* SIP accounts */
 #create { padding: 8px 16px; gap: 8px; min-height: 40px; font-size: 14px; }
-#accounts .section-heading + p { margin-top: 8px; }
+#quota { margin-left: 8px; color: var(--secondary); font-weight: 400; font-size: 15px; }
+#accounts > p { margin-top: 8px; }
+#quota-warning { color: var(--error); }
 #numbers {
   margin-top: 16px;
   padding-top: 16px;
