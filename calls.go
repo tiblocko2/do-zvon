@@ -18,6 +18,7 @@ type callSwitch struct {
 	c           *control
 	client      *sipgo.Client
 	contact     sip.ContactHeader
+	media       *mediaPool
 	ringTimeout time.Duration
 	mu          sync.Mutex
 	busy        map[string]bool
@@ -34,7 +35,7 @@ type leg struct {
 	hangup chan *leg
 }
 
-func installCalls(ua *sipgo.UserAgent, srv *sipgo.Server, c *control, listen, advertise string, ringTimeout time.Duration) error {
+func installCalls(ua *sipgo.UserAgent, srv *sipgo.Server, c *control, listen, advertise string, ringTimeout time.Duration, media *mediaPool) error {
 	host, port, err := sip.ParseAddr(advertise)
 	if err != nil {
 		return err
@@ -43,7 +44,11 @@ func installCalls(ua *sipgo.UserAgent, srv *sipgo.Server, c *control, listen, ad
 	if err != nil {
 		return err
 	}
-	s := &callSwitch{c: c, client: client, contact: sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: "pbx", Host: host, Port: port}}, ringTimeout: ringTimeout, busy: make(map[string]bool), dialogs: make(map[string]*leg)}
+	s := &callSwitch{
+		c: c, client: client, media: media, ringTimeout: ringTimeout,
+		contact: sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: "pbx", Host: host, Port: port}},
+		busy:    make(map[string]bool), dialogs: make(map[string]*leg),
+	}
 	srv.OnInvite(s.invite)
 	srv.OnAck(s.inDialog)
 	srv.OnBye(s.inDialog)
@@ -135,6 +140,18 @@ func (s *callSwitch) invite(r *sip.Request, tx sip.ServerTransaction) {
 	s.busy[a], s.busy[b] = true, true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.busy, a); delete(s.busy, b); s.mu.Unlock() }()
+	offer, ok := parseAudio(r.Body())
+	if !ok {
+		s.reply(r, tx, 488, "Not Acceptable Here")
+		return
+	}
+	bridge, err := s.media.reserve(offer)
+	if err != nil {
+		log.Printf("RTP allocation: %v", err)
+		s.reply(r, tx, 503, "Service Unavailable")
+		return
+	}
+	defer bridge.close()
 	s.reply(r, tx, 100, "Trying")
 	in := r.Clone()
 	in.To().Params.Add("tag", rand.Text())
@@ -146,10 +163,8 @@ func (s *callSwitch) invite(r *sip.Request, tx sip.ServerTransaction) {
 	out.AppendHeader(from)
 	out.AppendHeader(&sip.ToHeader{Address: sip.Uri{Scheme: "sip", User: b, Host: r.Recipient.Host}})
 	out.AppendHeader(sip.HeaderClone(&s.contact))
-	if len(r.Body()) > 0 {
-		out.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
-		out.SetBody(r.Body())
-	}
+	out.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
+	out.SetBody(bridge.outboundSDP())
 	down, err := s.client.TransactionRequest(ctx, out)
 	if err != nil {
 		s.reply(in, tx, 502, "Bad Gateway")
@@ -188,7 +203,7 @@ func (s *callSwitch) invite(r *sip.Request, tx sip.ServerTransaction) {
 				s.reply(in, tx, code, reason)
 				return
 			}
-			s.connect(ctx, in, tx, out, down, res, peer.source)
+			s.connect(ctx, in, tx, out, down, res, peer.source, bridge)
 			return
 		}
 	}
@@ -290,7 +305,7 @@ func (l *leg) key() string {
 	return sip.DialogIDMake(l.id.Value(), local, remote)
 }
 
-func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.ServerTransaction, out *sip.Request, down sip.ClientTransaction, res *sip.Response, source string) {
+func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.ServerTransaction, out *sip.Request, down sip.ClientTransaction, res *sip.Response, source string, bridge *mediaBridge) {
 	b := outboundLeg(out, res, source)
 	if b == nil {
 		s.reply(in, tx, 502, "Invalid Dialog")
@@ -317,16 +332,19 @@ func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.Server
 		go s.send(b.request(sip.BYE))
 		return
 	}
-	if len(res.Body()) > 0 && (!isSDP(res.GetHeader("Content-Type")) || len(in.Body()) == 0) {
+	audioAnswer, ok := parseAudio(res.Body())
+	var body []byte
+	if ok && isSDP(res.GetHeader("Content-Type")) {
+		body = bridge.connect(audioAnswer, in.Source(), source)
+	}
+	if body == nil {
 		s.reply(in, tx, 488, "Not Acceptable Here")
 		go s.send(b.request(sip.BYE))
 		return
 	}
-	answer := sip.NewResponseFromRequest(in, 200, "OK", res.Body())
+	answer := sip.NewResponseFromRequest(in, 200, "OK", body)
 	answer.AppendHeader(sip.HeaderClone(&s.contact))
-	if len(res.Body()) > 0 {
-		answer.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
-	}
+	answer.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
 	if err := tx.Respond(answer); err != nil || ctx.Err() == context.Canceled {
 		go s.send(b.request(sip.BYE))
 		return

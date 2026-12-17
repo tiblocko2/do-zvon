@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 type phone struct {
 	t                        *testing.T
 	conn                     net.Conn
+	media                    *net.UDPConn
 	number, password, domain string
 }
 
@@ -27,7 +29,8 @@ func newPhone(t *testing.T, addr, n, pw, domain string) *phone {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return &phone{t, conn, n, pw, domain}
+	media := testSocket(t)
+	return &phone{t: t, conn: conn, media: media, number: n, password: pw, domain: domain}
 }
 
 func (p *phone) send(m sip.Message) {
@@ -73,7 +76,7 @@ func (p *phone) start(method sip.RequestMethod, target string) *sip.Request {
 	req.SetBody(nil)
 	if method == sip.INVITE {
 		req.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
-		req.SetBody([]byte("v=0\r\ns=offer\r\n"))
+		req.SetBody(testSDP(p.media, "8 0 101"))
 	}
 	return req
 }
@@ -122,7 +125,7 @@ func (p *phone) follow(inv *sip.Request, res *sip.Response, method sip.RequestMe
 }
 
 func TestInternalCalls(t *testing.T) {
-	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain"} {
+	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer"} {
 		t.Run(scenario, func(t *testing.T) {
 			ua, err := sipgo.NewUA()
 			if err != nil {
@@ -144,7 +147,11 @@ func TestInternalCalls(t *testing.T) {
 			if scenario == "timeout" {
 				ringTimeout = 350 * time.Millisecond
 			}
-			if err = installCalls(ua, server, c, addr, addr, ringTimeout); err != nil {
+			pool, err := newMediaPool(addr, addr, 32000, 32999)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = installCalls(ua, server, c, addr, addr, ringTimeout, pool); err != nil {
 				t.Fatal(err)
 			}
 			server.OnRegister(func(r *sip.Request, tx sip.ServerTransaction) { _ = tx.Respond(c.register(r, time.Now())) })
@@ -177,6 +184,9 @@ func exercise(t *testing.T, a, b *phone, scenario string) {
 		a.password = rand.Text()
 	}
 	inv := a.start(sip.INVITE, b.number)
+	if scenario == "bad-offer" {
+		inv.SetBody(testSDP(a.media, "111"))
+	}
 	if scenario == "foreign-domain" {
 		inv.Recipient.Host = "foreign.test"
 	}
@@ -186,6 +196,10 @@ func exercise(t *testing.T, a, b *phone, scenario string) {
 		return
 	}
 	a.auth(inv)
+	if scenario == "bad-offer" {
+		a.follow(inv, a.read("SIP/2.0 488").(*sip.Response), sip.ACK, false)
+		return
+	}
 	if scenario == "wrong-password" {
 		a.read("SIP/2.0 403")
 		return
@@ -196,7 +210,9 @@ func exercise(t *testing.T, a, b *phone, scenario string) {
 	}
 	a.read("SIP/2.0 100")
 	out := b.read("INVITE").(*sip.Request)
-	if out.CallID().Value() == inv.CallID().Value() || out.GetHeader("Authorization") != nil || string(out.Body()) != string(inv.Body()) {
+	toB, valid := parseAudio(out.Body())
+	if !valid || strings.Join(toB.formats, " ") != "8 0" || toB.endpoint.Addr() != netip.MustParseAddr("127.0.0.1") ||
+		toB.endpoint.Port() == localPort(a.media) || out.CallID().Value() == inv.CallID().Value() || out.GetHeader("Authorization") != nil {
 		t.Fatal("invalid outbound leg")
 	}
 	ringing := sip.NewResponseFromRequest(out, 180, "Ringing", nil)
@@ -238,18 +254,34 @@ func exercise(t *testing.T, a, b *phone, scenario string) {
 		a.follow(inv, a.read("SIP/2.0 486").(*sip.Response), sip.ACK, false)
 		return
 	}
-	answer := sip.NewResponseFromRequest(out, 200, "OK", []byte("v=0\r\ns=answer\r\n"))
+	format := "8"
+	if scenario == "callee-bye" {
+		format = "0"
+	}
+	if scenario == "bad-answer" {
+		format = "111"
+	}
+	answer := sip.NewResponseFromRequest(out, 200, "OK", testSDP(b.media, format))
 	answer.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
 	answer.AppendHeader(b.start(sip.REGISTER, b.number).Contact())
 	b.send(answer)
 	b.read("ACK")
+	if scenario == "bad-answer" {
+		a.follow(inv, a.read("SIP/2.0 488").(*sip.Response), sip.ACK, false)
+		bye := b.read("BYE").(*sip.Request)
+		b.send(sip.NewResponseFromRequest(bye, 200, "OK", nil))
+		return
+	}
 	ok := a.read("SIP/2.0 200").(*sip.Response)
-	if ok.To().Value() != early.To().Value() || string(ok.Body()) != string(answer.Body()) {
+	toA, valid := parseAudio(ok.Body())
+	if !valid || strings.Join(toA.formats, " ") != format || toA.endpoint.Addr() != toB.endpoint.Addr() ||
+		toA.endpoint.Port() == localPort(b.media) || toA.endpoint == toB.endpoint || ok.To().Value() != early.To().Value() {
 		t.Fatal("bad answer")
 	}
 	a.follow(inv, ok, sip.ACK, true)
 	b.send(answer)
 	b.read("ACK")
+	checkAudio(t, a.media, b.media, toA.endpoint, toB.endpoint, format)
 	if scenario == "forged-bye" {
 		forged := b.start(sip.BYE, b.number)
 		*forged.From() = *inv.From()

@@ -29,6 +29,8 @@ func response(req *sip.Request, domain string) *sip.Response {
 func main() {
 	advertise := flag.String("advertise", "", "SIP Contact and Via host:port (defaults to listen)")
 	addr := flag.String("listen", "127.0.0.1:5060", "SIP UDP address")
+	rtpStart := flag.Int("rtp-start", 16000, "first RTP port (even)")
+	rtpEnd := flag.Int("rtp-end", 16199, "last port in the RTP range, inclusive")
 	domain := flag.String("domain", "branch1.pbx.test", "allowed SIP domain")
 	webAddress := flag.String("http", "127.0.0.1:8080", "web control address")
 	configPath := flag.String("config", "pbx-config.json", "persistent configuration path")
@@ -77,7 +79,11 @@ func main() {
 	if *advertise == "" {
 		*advertise = *addr
 	}
-	if err := installCalls(ua, srv, c, *addr, *advertise, 30*time.Second); err != nil {
+	media, err := newMediaPool(*addr, *advertise, *rtpStart, *rtpEnd)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := installCalls(ua, srv, c, *addr, *advertise, 30*time.Second, media); err != nil {
 		log.Fatal(err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
