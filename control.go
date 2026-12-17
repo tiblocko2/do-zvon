@@ -74,7 +74,7 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"name": "do-zvon", "domain": c.domain(), "sip_address": sipAddress, "requests": c.requests.Load(), "rejected": c.rejected.Load(), "capabilities": map[string]bool{"options": true, "register": true, "calls": false, "recording": false, "event_logger": false}})
+		json.NewEncoder(w).Encode(map[string]any{"name": "do-zvon", "domain": c.domain(), "sip_address": sipAddress, "requests": c.requests.Load(), "rejected": c.rejected.Load(), "capabilities": map[string]bool{"options": true, "register": true, "calls": true, "recording": false, "event_logger": false}})
 	})
 	api.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPut {

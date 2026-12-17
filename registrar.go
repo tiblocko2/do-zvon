@@ -39,8 +39,18 @@ func (c *control) register(req *sip.Request, now time.Time) *sip.Response {
 	if !strings.EqualFold(req.Recipient.Host, c.Domain) || !strings.EqualFold(to.Address.Host, c.Domain) || !strings.EqualFold(from.Address.Host, c.Domain) || from.Address.User != n || !numberPattern.MatchString(n) {
 		return reply(403, "Forbidden")
 	}
+	if fail := c.authenticate(req, n, now); fail != nil {
+		return fail
+	}
+	return c.updateBinding(req, n, now)
+}
+
+// Called under c.mu. Nonces are single-use and scoped to method and number.
+func (c *control) authenticate(req *sip.Request, n string, now time.Time) *sip.Response {
+	reply := func(code int, reason string) *sip.Response { return sip.NewResponseFromRequest(req, code, reason, nil) }
+	key := string(req.Method) + ":" + n
 	ha1, known := c.Accounts[n]
-	ch := c.challenges[n]
+	ch := c.challenges[key]
 	auth := req.GetHeader("Authorization")
 	if auth == nil || !ch.until.After(now) {
 		if !ch.until.After(now) {
@@ -49,7 +59,7 @@ func (c *control) register(req *sip.Request, now time.Time) *sip.Response {
 				if c.challenges == nil {
 					c.challenges = make(map[string]challenge)
 				}
-				c.challenges[n] = ch
+				c.challenges[key] = ch
 			}
 		}
 		if !known && auth != nil {
@@ -63,12 +73,12 @@ func (c *control) register(req *sip.Request, now time.Time) *sip.Response {
 	if err != nil || !known || a.Username != n || a.Realm != c.Realm || a.Nonce != ch.nonce || a.URI != req.Recipient.String() || !strings.EqualFold(a.Algorithm, "SHA-256") || a.QOP != "auth" || a.Nc < 1 || a.Cnonce == "" {
 		return reply(403, "Forbidden")
 	}
-	expected, err := digest.Digest(digestChallenge(c.Realm, ch.nonce), digest.Options{Method: "REGISTER", URI: a.URI, Username: n, A1: ha1, Count: a.Nc, Cnonce: a.Cnonce})
+	expected, err := digest.Digest(digestChallenge(c.Realm, ch.nonce), digest.Options{Method: string(req.Method), URI: a.URI, Username: n, A1: ha1, Count: a.Nc, Cnonce: a.Cnonce})
 	if err != nil || subtle.ConstantTimeCompare([]byte(expected.Response), []byte(a.Response)) != 1 {
 		return reply(403, "Forbidden")
 	}
-	delete(c.challenges, n)
-	return c.updateBinding(req, n, now)
+	delete(c.challenges, key)
+	return nil
 }
 
 func (c *control) updateBinding(req *sip.Request, n string, now time.Time) *sip.Response {

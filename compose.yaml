@@ -1,7 +1,7 @@
 services:
   branch1:
     build: .
-    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch1.pbx.test"]
+    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch1.pbx.test", "-advertise", "127.0.0.1:15060"]
     environment:
       DO_ZVON_ADMIN_TOKEN: ${DO_ZVON_ADMIN_TOKEN:?Set admin token of at least 32 characters}
     volumes: ["branch1-data:/data"]
@@ -10,7 +10,7 @@ services:
     cpus: 1
   branch2:
     build: .
-    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch2.pbx.test"]
+    command: ["-listen", "0.0.0.0:5060", "-http", "0.0.0.0:8080", "-config", "/data/pbx-config.json", "-domain", "branch2.pbx.test", "-advertise", "127.0.0.1:25060"]
     environment:
       DO_ZVON_ADMIN_TOKEN: ${DO_ZVON_ADMIN_TOKEN:?Set admin token of at least 32 characters}
     volumes: ["branch2-data:/data"]

@@ -27,6 +27,7 @@ func response(req *sip.Request, domain string) *sip.Response {
 }
 
 func main() {
+	advertise := flag.String("advertise", "", "SIP Contact and Via host:port (defaults to listen)")
 	addr := flag.String("listen", "127.0.0.1:5060", "SIP UDP address")
 	domain := flag.String("domain", "branch1.pbx.test", "allowed SIP domain")
 	webAddress := flag.String("http", "127.0.0.1:8080", "web control address")
@@ -73,10 +74,15 @@ func main() {
 	}
 	srv.OnOptions(handler)
 	srv.OnRegister(handler)
-	srv.OnInvite(handler)
+	if *advertise == "" {
+		*advertise = *addr
+	}
+	if err := installCalls(ua, srv, c, *addr, *advertise, 30*time.Second); err != nil {
+		log.Fatal(err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	web := &http.Server{Addr: *webAddress, Handler: c.handler(token, *addr), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	web := &http.Server{Addr: *webAddress, Handler: c.handler(token, *advertise), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		if err := web.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Print(err)
@@ -86,7 +92,7 @@ func main() {
 	defer web.Close()
 	log.Printf("do-zvon web: http://%s", *webAddress)
 	log.Printf("experimental SIP node %s domain=%s", *addr, c.domain())
-	if err := srv.ListenAndServe(ctx, "udp", *addr); err != nil && ctx.Err() == nil {
+	if err := srv.ListenAndServe(ctx, "udp4", *addr); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }

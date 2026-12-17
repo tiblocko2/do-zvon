@@ -96,6 +96,7 @@ func (c *control) writeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Accounts, c.Realm = next, realm
 	delete(c.live, n)
-	delete(c.challenges, n)
+	delete(c.challenges, "REGISTER:"+n)
+	delete(c.challenges, "INVITE:"+n)
 	w.WriteHeader(204)
 }
