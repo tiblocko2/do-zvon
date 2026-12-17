@@ -58,8 +58,13 @@ func main() {
 	}
 	handler := func(req *sip.Request, tx sip.ServerTransaction) {
 		c.requests.Add(1)
-		res := response(req, c.domain())
-		if res.StatusCode >= 400 {
+		var res *sip.Response
+		if req.Method == sip.REGISTER {
+			res = c.register(req, time.Now())
+		} else {
+			res = response(req, c.domain())
+		}
+		if res.StatusCode >= 400 && res.StatusCode != 401 {
 			c.rejected.Add(1)
 		}
 		if err := tx.Respond(res); err != nil {
@@ -80,7 +85,7 @@ func main() {
 	}()
 	defer web.Close()
 	log.Printf("do-zvon web: http://%s", *webAddress)
-	log.Printf("experimental SIP node %s domain=%s", *addr, *domain)
+	log.Printf("experimental SIP node %s domain=%s", *addr, c.domain())
 	if err := srv.ListenAndServe(ctx, "udp", *addr); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}

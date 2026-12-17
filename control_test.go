@@ -17,6 +17,9 @@ func TestControlAuthorizationAndLiveConfiguration(t *testing.T) {
 		code                      int
 	}{
 		{"GET", "/api/status", "", "", 401},
+		{"GET", "/api/accounts", "", "", 401},
+		{"POST", "/api/accounts", "", "", 401},
+		{"DELETE", "/api/accounts/101", "", "", 401},
 		{"PUT", "/api/config", `{"domain":"new.pbx.test"}`, "", 401},
 		{"PUT", "/api/config", `{"domain":"../../bad"}`, "secret", 400},
 		{"PUT", "/api/config", `{"domain":"new.pbx.test"}`, "secret", 204},

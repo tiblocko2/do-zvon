@@ -16,7 +16,6 @@ func TestDomainIsolation(t *testing.T) {
 		{"branch2.pbx.test", sip.OPTIONS, 403},
 		{"branch1.pbx.test.evil", sip.OPTIONS, 403},
 		{"branch1.pbx.test", sip.INVITE, 501},
-		{"branch1.pbx.test", sip.REGISTER, 501},
 	} {
 		req := sip.NewRequest(tc.method, sip.Uri{Scheme: "sip", Host: tc.host})
 		if got := response(req, "branch1.pbx.test").StatusCode; got != tc.code {
