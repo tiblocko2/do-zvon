@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -150,36 +151,92 @@ func (s *recordClient) stream(r *recording) error {
 	}
 }
 
-func (s *recordClient) proxy(w http.ResponseWriter, r *http.Request) {
-	if s == nil {
-		if r.PathValue("id") != "" {
+func (s *recordClient) serve(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	id := r.PathValue("id")
+	if id != "" {
+		action := listen
+		if r.URL.Query().Has("download") {
+			action = download
+		}
+		if !u.allows(action) {
+			w.WriteHeader(403)
+			return
+		}
+	}
+	// Recorder holds a branch archive. A personal session may only open an
+	// item from the same filtered list, even when the caller knows its ID.
+	if u.Scope != "branch" || id == "" {
+		rows, err := s.recent(r.Context())
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		visible := make([]recorder.Info, 0, len(rows))
+		allowed := false
+		for _, row := range rows {
+			if u.Scope == "branch" || (u.Scope == "own" && u.Number != "" && !u.LinkedAt.IsZero() &&
+				!row.Started.Before(u.LinkedAt) && (row.From == u.Number || row.To == u.Number)) {
+				visible = append(visible, row)
+				if row.ID == id {
+					allowed = true
+				}
+			}
+		}
+		if id == "" {
+			respondJSON(w, visible)
+			return
+		}
+		if !allowed {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, "[]")
-		return
 	}
-	path := "/recordings"
-	timeout := 3 * time.Second
-	if id := r.PathValue("id"); id != "" {
-		if strings.ContainsAny(id, "./\\") {
-			http.NotFound(w, r)
-			return
-		}
-		path += "/" + url.PathEscape(id)
-		timeout = 2 * time.Minute
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
+	if r.URL.Query().Has("download") {
+		w.Header().Set("Content-Disposition", "attachment; filename=recording.wav")
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer cancel()
+	s.proxy(w, r)
+}
+
+func (s *recordClient) get(ctx context.Context, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", s.base+path, nil)
 	if err != nil {
-		w.WriteHeader(502)
-		return
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+s.token)
-	res, err := s.client.Do(req)
+	return s.client.Do(req)
+}
+
+func (s *recordClient) recent(ctx context.Context) ([]recorder.Info, error) {
+	if s == nil {
+		return []recorder.Info{}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	res, err := s.get(ctx, "/recordings")
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, errors.New("cannot list recordings")
+	}
+	var rows []recorder.Info
+	err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&rows)
+	return rows, err
+}
+
+func (s *recordClient) proxy(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if s == nil || id == "" || strings.ContainsAny(id, "./\\") {
+		http.NotFound(w, r)
+		return
+	}
+	const timeout = 2 * time.Minute
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	res, err := s.get(ctx, "/recordings/"+url.PathEscape(id))
 	if err != nil {
 		w.WriteHeader(502)
 		return
@@ -193,10 +250,6 @@ func (s *recordClient) proxy(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(502)
 		return
 	}
-	if path == "/recordings" {
-		w.Header().Set("Content-Type", "application/json")
-	} else {
-		w.Header().Set("Content-Type", "audio/wav")
-	}
+	w.Header().Set("Content-Type", "audio/wav")
 	_, _ = io.Copy(w, res.Body)
 }

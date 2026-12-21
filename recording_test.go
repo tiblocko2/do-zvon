@@ -85,11 +85,9 @@ func testRecorder(t *testing.T) *recordClient {
 	return c
 }
 func testRows(t *testing.T, c *control) []recorder.Info {
-	w := httptest.NewRecorder()
-	c.records.proxy(w, httptest.NewRequest("GET", "/api/recordings", nil))
-	var rows []recorder.Info
-	if json.Unmarshal(w.Body.Bytes(), &rows) != nil {
-		t.Fatal(w.Code)
+	rows, err := c.records.recent(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
 	return rows
 }

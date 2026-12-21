@@ -120,7 +120,7 @@ func (c *control) bind(a *allocation) error {
 		}
 	} else if a != nil {
 		c.CompanyID, c.BranchID = a.Company.ID, a.Branch.ID
-		if err := c.persist(c.Domain, c.Realm, c.Accounts); err != nil {
+		if err := c.persist(c.Domain, c.Realm, c.Accounts, c.Access); err != nil {
 			c.CompanyID, c.BranchID = "", ""
 			return err
 		}

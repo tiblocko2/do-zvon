@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"io/fs"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 //go:embed web/*
@@ -26,6 +26,8 @@ type control struct {
 	Domain     string            `json:"domain"`
 	Realm      string            `json:"realm,omitempty"`
 	Accounts   map[string]string `json:"accounts,omitempty"`
+	Access     accessConfig      `json:"access,omitzero"`
+	sessions   map[string]portalSession
 	live       map[string]binding
 	challenges map[string]challenge
 	path       string
@@ -42,7 +44,7 @@ func (c *control) save(domain string) error {
 	if domain == c.Domain {
 		return nil
 	}
-	if err := c.persist(domain, c.Realm, c.Accounts); err != nil {
+	if err := c.persist(domain, c.Realm, c.Accounts, c.Access); err != nil {
 		return err
 	}
 	c.Domain = domain
@@ -50,10 +52,10 @@ func (c *control) save(domain string) error {
 	c.challenges = nil
 	return nil
 }
-func (c *control) persist(domain, realm string, accounts map[string]string) error {
+func (c *control) persist(domain, realm string, accounts map[string]string, access accessConfig) error {
 	data, err := json.Marshal(&control{
 		CompanyID: c.CompanyID, BranchID: c.BranchID,
-		Domain: domain, Realm: realm, Accounts: accounts,
+		Domain: domain, Realm: realm, Accounts: accounts, Access: access,
 	})
 	if err != nil {
 		return err
@@ -71,15 +73,24 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /phone/socket", c.phoneSocket)
 	api := http.NewServeMux()
-	api.HandleFunc("GET /api/accounts", c.listAccounts)
-	api.HandleFunc("POST /api/accounts", c.writeAccount)
-	api.HandleFunc("PUT /api/accounts/{number}", c.writeAccount)
-	api.HandleFunc("DELETE /api/accounts/{number}", c.writeAccount)
-	api.HandleFunc("GET /api/recordings", c.records.proxy)
-	api.HandleFunc("GET /api/recordings/{id}", c.records.proxy)
+	mux.HandleFunc("POST /api/login", c.loginHandler())
+	api.HandleFunc("GET /api/session", c.sessionInfo)
+	api.HandleFunc("DELETE /api/session", c.logout)
+	api.HandleFunc("GET /api/users", requireRight(manageAccess, c.listAccess))
+	api.HandleFunc("POST /api/users", requireRight(manageAccess, c.writeUser))
+	api.HandleFunc("PUT /api/users/{login}", requireRight(manageAccess, c.writeUser))
+	api.HandleFunc("DELETE /api/users/{login}", requireRight(manageAccess, c.writeUser))
+	api.HandleFunc("POST /api/templates", requireRight(manageAccess, c.writeTemplate))
+	api.HandleFunc("DELETE /api/templates/{id}", requireRight(manageAccess, c.writeTemplate))
+	api.HandleFunc("GET /api/accounts", requireRight(numbers, c.listAccounts))
+	api.HandleFunc("POST /api/accounts", requireRight(createNumber, c.writeAccount))
+	api.HandleFunc("PUT /api/accounts/{number}", requireRight(changePassword, c.writeAccount))
+	api.HandleFunc("DELETE /api/accounts/{number}", requireRight(deleteNumber, c.writeAccount))
+	api.HandleFunc("GET /api/recordings", requireRight(recordings, c.records.serve))
+	api.HandleFunc("GET /api/recordings/{id}", requireRight(recordings, c.records.serve))
 	static, _ := fs.Sub(assets, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
-	api.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("/api/status", requireRight(overview, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(405)
 			return
@@ -87,20 +98,33 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		c.mu.RLock()
 		domain, used := c.Domain, len(c.Accounts)
+		registered := 0
+		now := time.Now()
+		for _, b := range c.live {
+			if b.until.After(now) {
+				registered++
+			}
+		}
 		c.mu.RUnlock()
+		u := currentUser(r)
+		last := c.records.lastError()
+		if !u.allows(recordings) || u.Scope != "branch" {
+			last = nil
+		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"name": "do-zvon", "domain": domain, "sip_address": sipAddress,
+			"registered": registered,
+			"name":       "do-zvon", "domain": domain, "sip_address": sipAddress,
 			"requests": c.requests.Load(), "rejected": c.rejected.Load(),
 			"subscription": c.allocation, "accounts_used": used, "accounts_limit": c.accountLimit(),
 			"recording_errors":     c.records.errors(),
-			"last_recording_error": c.records.lastError(),
+			"last_recording_error": last,
 			"capabilities": map[string]bool{
 				"options": true, "register": c.registrationEnabled(), "calls": c.callsEnabled(),
 				"recording": c.records != nil, "event_logger": false,
 			},
 		})
-	})
-	api.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	api.HandleFunc("/api/config", requireRight(settings, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPut {
 			w.WriteHeader(405)
 			return
@@ -128,14 +152,8 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 			return
 		}
 		w.WriteHeader(204)
-	})
-	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			http.Error(w, "Unauthorized", 401)
-			return
-		}
-		api.ServeHTTP(w, r)
 	}))
+	mux.Handle("/api/", c.protected(token, api))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Permissions-Policy", "microphone=(self), camera=(), clipboard-read=()")

@@ -94,11 +94,16 @@ func (c *control) writeAccount(w http.ResponseWriter, r *http.Request) {
 	} else {
 		next[n] = fmt.Sprintf("%x", sha256.Sum256([]byte(n+":"+realm+":"+in.Password)))
 	}
-	if err := c.persist(c.Domain, realm, next); err != nil {
+	access := c.Access
+	if r.Method == "DELETE" {
+		access = access.unlink(n)
+	}
+	if err := c.persist(c.Domain, realm, next, access); err != nil {
 		w.WriteHeader(500)
 		return
 	}
 	c.Accounts, c.Realm = next, realm
+	c.publishAccess(access)
 	delete(c.live, n)
 	delete(c.challenges, "REGISTER:"+n)
 	delete(c.challenges, "INVITE:"+n)
