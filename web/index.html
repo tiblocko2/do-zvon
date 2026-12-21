@@ -8,27 +8,40 @@
   <link rel="icon" href="/signal.svg">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/access.js" defer></script>
 </head>
 <body>
   <main id="login">
     <section class="panel login-panel" aria-labelledby="login-title">
       <div class="brand"><img src="/signal.svg" alt="" width="32" height="32">do-zvon</div>
       <h1 id="login-title">Вход в панель АТС</h1>
+      <div class="signin-mode" role="group" aria-label="Способ входа">
+        <button type="button" id="as-user" aria-pressed="true">По логину</button>
+        <button type="button" id="as-admin" aria-pressed="false">По ключу</button>
+      </div>
       <form id="auth">
-        <label for="token">Ключ администратора</label>
-        <div class="field">
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <circle cx="8" cy="16" r="5"/><path d="m11.5 12.5 10-10M16 8l3 3m0-6 3 3"/>
-          </svg>
-          <input id="token" type="password" autocomplete="off" required
-                 aria-describedby="token-hint auth-error">
+        <div id="credentials">
+          <label for="username">Логин</label>
+          <input id="username" autocomplete="username" autocapitalize="none" required>
+          <label for="passphrase">Пароль</label>
+          <input type="password" id="passphrase" autocomplete="current-password" required>
+        </div>
+        <div id="admin-key" hidden>
+          <label for="token">Ключ администратора</label>
+          <div class="field">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <circle cx="8" cy="16" r="5"/><path d="m11.5 12.5 10-10M16 8l3 3m0-6 3 3"/>
+            </svg>
+            <input id="token" type="password" autocomplete="off" disabled required
+                   aria-describedby="token-hint auth-error">
+          </div>
         </div>
         <p id="auth-error" role="alert"></p>
         <button type="submit">Подключиться
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
         </button>
       </form>
-      <p id="token-hint">Ключ остаётся в памяти вкладки до выхода или перезагрузки страницы</p>
+      <p id="token-hint">При перезагрузке страницы потребуется войти заново.</p>
       <a class="open-phone" href="/phone.html" target="_blank" rel="noopener">Открыть софтфон ↗</a>
     </section>
   </main>
@@ -49,6 +62,10 @@
             <circle cx="9" cy="8" r="4"/><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1m0-16a4 4 0 0 1 0 8m2 2a5 5 0 0 1 4 5v1"/>
           </svg>
           Номера
+        </a>
+        <a href="#users">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v5c0 5 5 9 9 11 4-2 9-6 9-11V6Z"/><path d="m8 12 3 3 5-6"/></svg>
+          Доступ
         </a>
         <a href="#records">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4"/></svg>
@@ -79,6 +96,7 @@
     <main>
       <header>
         <div class="identity">
+          <p id="identity"></p>
           <p id="company" hidden></p>
           <h1 id="branch" tabindex="-1"></h1>
         </div>
@@ -88,6 +106,7 @@
         </div>
       </header>
 
+      <p id="no-sections" class="panel" hidden>Для этой учётной записи пока не выбраны разделы. Обратитесь к администратору филиала.</p>
       <section id="overview" tabindex="-1" class="panel">
         <div class="section-heading">
           <h2>Обзор узла</h2>
@@ -147,6 +166,60 @@
         </dialog>
       </section>
 
+      <section id="users" tabindex="-1" class="panel">
+        <div class="section-heading">
+          <h2>Пользователи и права</h2>
+          <button id="add-user" type="button">Добавить пользователя</button>
+        </div>
+        <p>Доступ к порталу не расходует квоту SIP. Пароль телефона задаётся отдельно.</p>
+        <p id="user-result" role="status"></p>
+        <div id="directory"></div>
+        <template id="user-row">
+          <div class="account-row">
+            <div><strong></strong><p></p></div>
+            <span></span>
+            <button class="secondary edit" type="button">Изменить</button>
+            <button class="secondary remove" type="button">Удалить</button>
+          </div>
+        </template>
+        <dialog id="user-editor" class="panel" aria-labelledby="user-title">
+          <div class="section-heading">
+            <h2 id="user-title"></h2>
+            <label class="check"><input id="blocked" type="checkbox">Заблокирован</label>
+          </div>
+          <form id="profile">
+            <div class="profile-grid">
+              <label>Имя<input id="user-name" maxlength="64" autocomplete="off" required></label>
+              <label>Логин<input id="user-login" maxlength="48" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{1,47}" title="2–48 латинских букв, цифр, точек, дефисов или подчёркиваний. Начните с буквы или цифры." autocomplete="off" required></label>
+              <label>Пароль портала<input id="user-password" type="password" autocomplete="new-password" minlength="12" maxlength="72"></label>
+              <label>Личный SIP-номер<select id="linked-number"></select></label>
+            </div>
+            <p id="password-note"></p>
+            <div class="profile-grid">
+              <label>Шаблон прав<select id="preset"></select></label>
+              <label>Видимость записей<select id="scope"><option value="own">Свой номер</option><option value="branch">Весь филиал</option></select></label>
+            </div>
+            <p id="scope-note"></p>
+            <div id="permissions"></div>
+            <p id="owner-note" hidden>Управление пользователями даёт полный доступ к филиалу, включая записи и смену паролей.</p>
+            <details id="custom">
+              <summary>Сохранить как новый шаблон</summary>
+              <div class="controls">
+                <input id="preset-name" aria-label="Название шаблона" placeholder="Название шаблона" maxlength="64">
+                <button id="save-preset" class="secondary" type="button">Сохранить шаблон</button>
+              </div>
+              <p>Сохраняются права и область записей без личных данных.</p>
+            </details>
+            <button id="remove-preset" class="secondary" type="button" hidden>Удалить выбранный шаблон</button>
+            <p id="profile-error" role="alert"></p>
+            <footer class="controls">
+              <button id="cancel-user" class="secondary" type="button">Отмена</button>
+              <button id="save-user" type="submit">Сохранить</button>
+            </footer>
+          </form>
+        </dialog>
+      </section>
+
       <section id="records" tabindex="-1" class="panel">
         <div class="section-heading">
           <h2>Записи разговоров</h2>
@@ -168,9 +241,9 @@
         <dialog id="player" class="panel" aria-labelledby="record-title">
           <h2 id="record-title"></h2>
           <p id="record-detail"></p>
-          <audio controls></audio>
+          <audio controls controlslist="nodownload"></audio>
           <div class="controls">
-            <a id="download">Скачать WAV</a>
+            <button type="button" class="secondary" id="download">Скачать WAV</button>
             <button type="button" class="secondary" id="close-player">Закрыть</button>
           </div>
         </dialog>
