@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/emiago/sipgo/sip"
+	"github.com/pion/rtp"
+	"github.com/pion/webrtc/v4"
+	"github.com/zaf/g711"
 )
 
 func checkWebPhone(t *testing.T, c *control, addr string, pool *mediaPool, a, b *phone) {
@@ -22,7 +26,7 @@ func checkWebPhone(t *testing.T, c *control, addr string, pool *mediaPool, a, b 
 	defer c.gateway.mux.Close()
 	h := httptest.NewServer(c.handler(rand.Text(), addr))
 	defer h.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	dial := func(origin string) (*websocket.Conn, error) {
 		sock, _, err := websocket.Dial(ctx, h.URL+"/phone/socket", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {origin}}})
@@ -45,7 +49,7 @@ func checkWebPhone(t *testing.T, c *control, addr string, pool *mediaPool, a, b 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = wsjson.Write(ctx, ws, phoneMessage{Type: "login", Number: b.number, Password: pw}); err != nil {
+		if err = wsjson.Write(ctx, ws, phoneMessage{Type: "login", Number: b.number, Password: pw, LocalAudio: true}); err != nil {
 			t.Fatal(err)
 		}
 		return ws
@@ -88,6 +92,67 @@ func checkWebPhone(t *testing.T, c *control, addr string, pool *mediaPool, a, b 
 	if rows := testRows(t, c); len(rows) != 0 {
 		t.Fatal("recorded an unanswered call")
 	}
+
+	// Supply a real offer but never run the ICE checks, just like a
+	// browser with no usable local candidate for 127.0.0.1.
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	if _, err = pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv = a.start(sip.INVITE, b.number)
+	a.auth(inv)
+	a.read("SIP/2.0 100")
+	a.read("SIP/2.0 180")
+	id := read(replacement, "incoming").ID
+	write := func(msg phoneMessage) {
+		t.Helper()
+		msg.ID = id
+		if err := wsjson.Write(ctx, replacement, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(phoneMessage{Type: "answer", SDP: offer.SDP})
+	if !read(replacement, "sdp").LocalAudio {
+		t.Fatal("no fallback available")
+	}
+	read(replacement, "local-audio")
+	write(phoneMessage{Type: "audio-ready"})
+	ok := a.read("SIP/2.0 200").(*sip.Response)
+	a.follow(inv, ok, sip.ACK, true)
+	read(replacement, "connected")
+	remote, valid := parseAudio(ok.Body())
+	if !valid {
+		t.Fatal("bad audio answer")
+	}
+	// Pin the two symmetric RTP endpoints before checking both directions.
+	left := packet(0, 0x32)
+	right := packet(0, 0x51)
+	for range 3 {
+		sendMedia(t, a.media, remote.endpoint, left)
+		write(phoneMessage{Type: "samples", Samples: g711.DecodeUlaw(right[12:])})
+		time.Sleep(15 * time.Millisecond)
+	}
+	var buf [512]byte
+	a.media.SetReadDeadline(time.Now().Add(time.Second))
+	n, _, err := a.media.ReadFromUDPAddrPort(buf[:])
+	var got rtp.Packet
+	if err != nil || got.Unmarshal(buf[:n]) != nil || got.PayloadType != 0 || !bytes.Equal(got.Payload, right[12:]) {
+		t.Fatal("missing WebSocket to SIP audio", err)
+	}
+	if !bytes.Equal(read(replacement, "samples").Samples, g711.DecodeUlaw(left[12:])) {
+		t.Fatal("missing SIP to WebSocket audio")
+	}
+	a.follow(inv, ok, sip.BYE, true)
+	a.read("SIP/2.0 200")
+	checkRecording(t, c, true)
 }
 
 func TestPhoneModule(t *testing.T) {

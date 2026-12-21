@@ -52,6 +52,8 @@ function finish(text, error = false) {
   current.tone?.stop();
   current.stream?.getTracks().forEach(t => t.stop());
   current.pc?.close();
+  current.node?.disconnect();
+  current.audio?.close();
   el('remote').srcObject = null;
   el('call').hidden = true;
   el('dialer').hidden = false;
@@ -88,7 +90,7 @@ el('signin').onsubmit = event => {
   const conn = socket = new WebSocket(url);
   conn.onopen = () => {
     if (socket !== conn) return;
-    send('login', { number: el('user').value, password: el('pass').value });
+    send('login', { number: el('user').value, password: el('pass').value, local_audio: !!context.audioWorklet });
     el('pass').value = '';
   };
   conn.onmessage = e => {
@@ -137,8 +139,18 @@ function receive(msg) {
   const current = call;
   switch (msg.type) {
     case 'sdp':
+      current.localAudio = msg.local_audio;
       current.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
-        .catch(() => fail(current, errors[488]));
+        .catch(() => { if (!current.localAudio) fail(current, errors[488]); });
+      break;
+    case 'local-audio':
+      connectLocalAudio(current);
+      break;
+    case 'samples':
+      if (current.node && msg.samples) {
+        const bytes = Uint8Array.from(atob(msg.samples), ch => ch.charCodeAt(0));
+        current.node.port.postMessage(new Int16Array(bytes.buffer), [bytes.buffer]);
+      }
       break;
     case 'ringing':
       el('phase').textContent = 'Вызов…';
@@ -168,6 +180,31 @@ function fail(current, text) {
   send('hangup', { id: current.id });
   finish(text, true);
 }
+async function connectLocalAudio(current) {
+  current.pc.close();
+  current.pc = null;
+  el('remote').srcObject = null;
+  el('sound').hidden = true;
+  try {
+    const audio = current.audio = new AudioContext({ sampleRate: 8000 });
+    await audio.resume();
+    await audio.audioWorklet.addModule('/local-audio.js');
+    if (call !== current) return;
+    const node = current.node = new AudioWorkletNode(audio, 'local-audio', {
+      channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1]
+    });
+    audio.createMediaStreamSource(current.stream).connect(node).connect(audio.destination);
+    node.onprocessorerror = () => fail(current, 'Ошибка обработки звука');
+    node.port.onmessage = ({ data }) => {
+      if (call !== current || !current.timer || socket.bufferedAmount > 8192) return;
+      send('samples', { id: current.id, samples: btoa(String.fromCharCode(...new Uint8Array(data))) });
+    };
+    el('source').textContent = [el('source').textContent, 'Звук через WebSocket'].filter(Boolean).join(' · ');
+    send('audio-ready', { id: current.id });
+  } catch {
+    fail(current, 'Не удалось запустить звук через WebSocket');
+  }
+}
 async function connect() {
   const current = call;
   stopRing();
@@ -187,12 +224,14 @@ async function connect() {
     }
     const pc = current.pc = new RTCPeerConnection({ iceServers: [] });
     pc.ontrack = e => {
-      if (current !== call) return;
+      if (current !== call || current.pc !== pc) return;
       el('remote').srcObject = new MediaStream([e.track]);
-      el('remote').play().catch(() => { if (current === call) el('sound').hidden = false; });
+      el('remote').play().catch(() => { if (current === call && current.pc === pc) el('sound').hidden = false; });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') fail(current, 'Соединение WebRTC потеряно');
+      if (pc.connectionState === 'failed' && current.pc === pc && (!current.localAudio || current.timer)) {
+        fail(current, 'Соединение WebRTC потеряно');
+      }
     };
     const track = current.stream.getAudioTracks()[0];
     track.onended = () => fail(current, 'Микрофон отключён');

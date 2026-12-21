@@ -18,14 +18,16 @@ import (
 )
 
 type phoneMessage struct {
-	Type      string `json:"type"`
-	ID        string `json:"id,omitempty"`
-	Number    string `json:"number,omitempty"`
-	Password  string `json:"password,omitempty"`
-	SDP       string `json:"sdp,omitempty"`
-	Code      int    `json:"code,omitempty"`
-	Domain    string `json:"domain,omitempty"`
-	Recording bool   `json:"recording,omitempty"`
+	Type       string `json:"type"`
+	ID         string `json:"id,omitempty"`
+	Number     string `json:"number,omitempty"`
+	Password   string `json:"password,omitempty"`
+	SDP        string `json:"sdp,omitempty"`
+	Code       int    `json:"code,omitempty"`
+	Domain     string `json:"domain,omitempty"`
+	Recording  bool   `json:"recording,omitempty"`
+	LocalAudio bool   `json:"local_audio,omitempty"`
+	Samples    []byte `json:"samples,omitempty"`
 }
 
 type webPhone struct {
@@ -37,17 +39,20 @@ type webPhone struct {
 	number, password, domain, source string
 	mu                               sync.Mutex
 	active                           *webCall
+	localAudio                       bool
 }
 type webCall struct {
-	phone     *webPhone
-	ctx       context.Context
-	cancel    context.CancelFunc
-	id        string
-	answer    chan string
-	done      chan struct{}
-	dialogID  string
-	incoming  *sipgo.DialogServerSession
-	remoteEnd chan struct{}
+	phone      *webPhone
+	ctx        context.Context
+	cancel     context.CancelFunc
+	id         string
+	answer     chan string
+	done       chan struct{}
+	dialogID   string
+	incoming   *sipgo.DialogServerSession
+	remoteEnd  chan struct{}
+	audioReady chan struct{}
+	samples    chan []byte
 }
 
 // Accept SIP only from the local PBX and wait for sipgo to insert the
@@ -99,6 +104,7 @@ func (c *control) phoneSocket(w http.ResponseWriter, r *http.Request) {
 		p.send(phoneMessage{Type: "error", Code: 403})
 		return
 	}
+	p.localAudio = login.LocalAudio && c.gateway.loopback
 	p.serve()
 }
 
@@ -184,6 +190,18 @@ func (p *webPhone) serve() {
 			}
 		case "hangup":
 			call.cancel()
+		case "audio-ready":
+			select {
+			case call.audioReady <- struct{}{}:
+			default:
+			}
+		case "samples":
+			if len(msg.Samples) == 320 {
+				select {
+				case call.samples <- msg.Samples:
+				default:
+				}
+			}
 		}
 	}
 }
@@ -266,6 +284,10 @@ func (p *webPhone) begin(id string, in *sipgo.DialogServerSession) *webCall {
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	call := &webCall{phone: p, ctx: ctx, cancel: cancel, id: id, incoming: in, answer: make(chan string, 1), done: make(chan struct{}), remoteEnd: make(chan struct{}, 1)}
+	if p.localAudio {
+		call.audioReady = make(chan struct{}, 1)
+		call.samples = make(chan []byte, 4)
+	}
 	if in != nil {
 		call.dialogID = in.ID
 	}

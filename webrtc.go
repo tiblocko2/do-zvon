@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"io"
 	"net"
 	"net/netip"
@@ -10,14 +12,16 @@ import (
 
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
+	"github.com/zaf/g711"
 )
 
 // ICE Lite responds to checks on one published UDP port per branch.
 // The gateway's SIP and clear RTP legs stay inside this PBX.
 type gateway struct {
-	addr netip.AddrPort
-	mux  io.Closer
-	api  *webrtc.API
+	addr     netip.AddrPort
+	mux      io.Closer
+	api      *webrtc.API
+	loopback bool
 }
 
 var pcmu = webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypePCMU, ClockRate: 8000, Channels: 1}
@@ -50,15 +54,16 @@ func newGateway(listen string, pool *mediaPool) (*gateway, error) {
 	}
 	mux := webrtc.NewICEUDPMux(nil, conn)
 	settings.SetICEUDPMux(mux)
-	return &gateway{addr, mux, webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(settings))}, nil
+	return &gateway{addr: addr, mux: mux, api: webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(settings)), loopback: pool.advertised.IsLoopback()}, nil
 }
 
 type rtcMedia struct {
-	pc     *webrtc.PeerConnection
-	socket *net.UDPConn
-	local  *webrtc.TrackLocalStaticRTP
-	remote atomic.Pointer[netip.AddrPort]
-	ip     netip.Addr
+	pc       *webrtc.PeerConnection
+	socket   *net.UDPConn
+	local    *webrtc.TrackLocalStaticRTP
+	remote   atomic.Pointer[netip.AddrPort]
+	ip       netip.Addr
+	fallback *webCall
 }
 
 func (m *rtcMedia) close() { m.socket.Close(); m.pc.Close() }
@@ -79,6 +84,7 @@ func (call *webCall) media(offer string) (*rtcMedia, error) {
 	}
 	m := &rtcMedia{pc: pc, socket: socket, ip: g.addr.Addr()}
 	ready := make(chan struct{}, 1)
+	failed := make(chan struct{}, 1)
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
@@ -87,16 +93,19 @@ func (call *webCall) media(offer string) (*rtcMedia, error) {
 			default:
 			}
 		case webrtc.PeerConnectionStateFailed:
-			call.cancel()
+			select {
+			case failed <- struct{}{}:
+			default:
+			}
 		}
 	})
-	if err = m.negotiate(call, offer, ready); err != nil {
+	if err = m.negotiate(call, offer, ready, failed); err != nil {
 		m.close()
 		return nil, err
 	}
 	return m, nil
 }
-func (m *rtcMedia) negotiate(call *webCall, offer string, ready chan struct{}) error {
+func (m *rtcMedia) negotiate(call *webCall, offer string, ready, failed <-chan struct{}) error {
 	pc := m.pc
 	track, err := webrtc.NewTrackLocalStaticRTP(pcmu, "audio", "do-zvon")
 	if err != nil {
@@ -149,11 +158,38 @@ func (m *rtcMedia) negotiate(call *webCall, offer string, ready chan struct{}) e
 		return ctx.Err()
 	case <-gathered:
 	}
-	call.phone.send(phoneMessage{Type: "sdp", ID: call.id, SDP: pc.LocalDescription().SDP})
+	call.phone.send(phoneMessage{Type: "sdp", ID: call.id, SDP: pc.LocalDescription().SDP, LocalAudio: call.phone.localAudio})
+	var fallback <-chan time.Time
+	if call.phone.localAudio {
+		fallback = time.After(2 * time.Second)
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-ready:
+		go func() {
+			select {
+			case <-failed:
+				call.cancel()
+			case <-call.ctx.Done():
+			}
+		}()
+		return nil
+	case <-failed:
+		if !call.phone.localAudio {
+			return io.ErrUnexpectedEOF
+		}
+	case <-fallback:
+	}
+	// Firefox and Edge may not gather any compatible local candidate for
+	// 127.0.0.1. Switch only this leg, before creating/answering a SIP call.
+	pc.Close()
+	m.fallback = call
+	call.phone.send(phoneMessage{Type: "local-audio", ID: call.id})
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-call.audioReady:
 		return nil
 	}
 }
@@ -162,6 +198,9 @@ func (m *rtcMedia) negotiate(call *webCall, offer string, ready chan struct{}) e
 // packets to its configured local SIP peer, including inside Docker.
 func (m *rtcMedia) connect(port uint16) {
 	dst := netip.AddrPortFrom(m.ip, port)
+	if m.fallback != nil {
+		go m.sendLocalAudio(dst)
+	}
 	m.remote.Store(&dst)
 	go func() {
 		var buf [2048]byte
@@ -172,8 +211,40 @@ func (m *rtcMedia) connect(port uint16) {
 			}
 			var p rtp.Packet
 			if src == dst && p.Unmarshal(buf[:n]) == nil && p.PayloadType == 0 {
-				_ = m.local.WriteRTP(&p)
+				if c := m.fallback; c != nil {
+					c.phone.send(phoneMessage{Type: "samples", ID: c.id, Samples: g711.DecodeUlaw(p.Payload)})
+				} else {
+					_ = m.local.WriteRTP(&p)
+				}
 			}
 		}
 	}()
+}
+
+// One mono PCM16 frame (20 ms, 8 kHz) per message on the authenticated
+// phone socket. The server owns the RTP headers and fixes the destination.
+func (m *rtcMedia) sendLocalAudio(dst netip.AddrPort) {
+	c := m.fallback
+	var seed [10]byte
+	rand.Read(seed[:])
+	p := rtp.Packet{Header: rtp.Header{Version: 2, Marker: true,
+		SSRC: binary.BigEndian.Uint32(seed[:]), Timestamp: binary.BigEndian.Uint32(seed[4:]), SequenceNumber: binary.BigEndian.Uint16(seed[8:])}}
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case data := <-c.samples:
+			p.Payload = g711.EncodeUlaw(data)
+			buf, err := p.Marshal()
+			if err != nil {
+				return
+			}
+			if _, err = m.socket.WriteToUDPAddrPort(buf, dst); err != nil {
+				return
+			}
+			p.SequenceNumber++
+			p.Timestamp += 160
+			p.Marker = false
+		}
+	}
 }

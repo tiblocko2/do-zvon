@@ -69,11 +69,21 @@ func TestWindowsPhone(t *testing.T) {
  byId("dial").click();
  }
  await until(()=>!byId("mute").hidden && !byId("call").hidden);
- await wait(1400);
- const stats=await call.pc.getStats();
- const audio=Array.from(stats.values()).find(r=>r.type==="inbound-rtp" && r.totalAudioEnergy>0);
- if(!audio)return window.reportTest("no sound");
- await window.reportTest("received "+audio.packetsReceived+" packets");
+ if (call.node) {
+   const meter = call.audio.createAnalyser();
+   call.node.connect(meter);
+   await wait(1400);
+   const samples = new Float32Array(meter.fftSize);
+   meter.getFloatTimeDomainData(samples);
+   if (!samples.some(v => Math.abs(v) > 0.001)) return window.reportTest("no sound");
+   await window.reportTest("received WebSocket audio");
+ } else {
+   await wait(1400);
+   const stats=await call.pc.getStats();
+   const audio=Array.from(stats.values()).find(r=>r.type==="inbound-rtp" && r.totalAudioEnergy>0);
+   if(!audio)return window.reportTest("no sound");
+   await window.reportTest("received "+audio.packetsReceived+" packets");
+ }
  await until(()=>byId("call").hidden);
  }
  byId("exit").click();
