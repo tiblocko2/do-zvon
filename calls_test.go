@@ -126,7 +126,7 @@ func (p *phone) follow(inv *sip.Request, res *sip.Response, method sip.RequestMe
 }
 
 func TestInternalCalls(t *testing.T) {
-	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer", "web-phone"} {
+	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer", "recorder-offline", "web-phone"} {
 		t.Run(scenario, func(t *testing.T) {
 			ua, err := sipgo.NewUA()
 			if err != nil {
@@ -169,7 +169,18 @@ func TestInternalCalls(t *testing.T) {
 				return newPhone(t, addr, n, pw, c.Domain)
 			}
 			a, b := create("101"), create("102")
-			if scenario == "web-phone" {
+			switch scenario {
+			case "recorder-offline":
+				offline := httptest.NewServer(nil)
+				offline.Close()
+				c.records.base = offline.URL
+				exercise(t, a, b, "caller-bye")
+				c.records.wg.Wait()
+				if c.records.errors() != 1 || c.records.lastError() == nil || c.records.lastError().From != a.number {
+					t.Fatal("missing Recorder failure")
+				}
+				return
+			case "web-phone":
 				checkWebPhone(t, c, addr, pool, a, b)
 				return
 			}

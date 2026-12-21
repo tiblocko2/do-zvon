@@ -60,8 +60,11 @@ function renderRecords(data, rows) {
     ? 'Левый канал — звонящий, правый — ответивший. Здесь появятся последние 50 разговоров.'
     : 'Запись выключена. Для записи подключите сервер Recorder.';
   status('recording', enabled && !!rows, !enabled ? 'Выключено' : rows ? 'Подключено' : 'Нет связи');
-  el('record-error').textContent = !rows ? 'Нет связи с Recorder. Звонки продолжают работать.'
-    : data.recording_errors ? `Не удалось сохранить разговоров с запуска узла — ${data.recording_errors}` : '';
+  const failed = data.last_recording_error;
+  const warning = !rows ? 'Нет связи с Recorder. Звонки продолжают работать.' : '';
+  const detail = failed
+    ? `Ошибок записи с запуска АТС — ${data.recording_errors}. Последняя — ${failed.from} → ${failed.to}, ${new Date(failed.started).toLocaleString('ru-RU')}.` : '';
+  el('record-error').textContent = [warning, detail].filter(Boolean).join(' ');
   el('record-count').textContent = enabled && rows ? `Записей · ${rows.length}` : '';
   const snapshot = JSON.stringify(rows);
   if (lastRecords === snapshot) return;

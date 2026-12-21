@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"regexp"
@@ -80,6 +81,7 @@ func (s *recordStore) receive(w http.ResponseWriter, req *http.Request) {
 	}
 	r := &Info{ID: fmt.Sprintf("%d-%s", time.Now().UnixMilli(), rand.Text()), Started: start.Started, From: start.From, To: start.To}
 	if err = s.write(ctx, conn, r); err != nil {
+		log.Printf("recording %s: %v", r.ID, err)
 		return
 	}
 	_ = wsjson.Write(ctx, conn, r.ID)
@@ -179,9 +181,12 @@ func (w *stereoWriter) flush(n int) error {
 }
 
 // Keep the last second editable for reordered packets. Missing samples stay
-// zero. Only wall-clock time can advance the file by more than one window.
-
+// zero. Bound gaps by the stream age with room for connection setup time.
 func (w *stereoWriter) stream(ctx context.Context, conn *websocket.Conn, r *Info) error {
+	start := time.Now()
+	validElapsed := func(d time.Duration) bool {
+		return d >= 0 && d <= 5*time.Hour && d <= time.Since(start)+10*time.Second
+	}
 	if _, err := w.out.Write(wavHeader(0)); err != nil {
 		return err
 	}
@@ -192,7 +197,7 @@ func (w *stereoWriter) stream(ctx context.Context, conn *websocket.Conn, r *Info
 		}
 		if kind == websocket.MessageText {
 			var end End
-			if json.Unmarshal(data, &end) != nil || end.Elapsed < 0 || end.Elapsed > 5*time.Hour {
+			if json.Unmarshal(data, &end) != nil || !validElapsed(end.Elapsed) {
 				return errors.New("invalid end")
 			}
 			r.Dropped += end.Dropped
@@ -204,7 +209,7 @@ func (w *stereoWriter) stream(ctx context.Context, conn *websocket.Conn, r *Info
 			return errors.New("bad RTP")
 		}
 		elapsed := time.Duration(binary.BigEndian.Uint64(data[1:]))
-		if elapsed < 0 || elapsed > 5*time.Hour {
+		if !validElapsed(elapsed) {
 			return errors.New("invalid RTP time")
 		}
 		f := audioFrame{r.Started.Add(elapsed), int(data[0]), p.Timestamp, p.SSRC, p.PayloadType, p.Payload}

@@ -92,7 +92,8 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 			"name": "do-zvon", "domain": domain, "sip_address": sipAddress,
 			"requests": c.requests.Load(), "rejected": c.rejected.Load(),
 			"subscription": c.allocation, "accounts_used": used, "accounts_limit": c.accountLimit(),
-			"recording_errors": c.records.errors(),
+			"recording_errors":     c.records.errors(),
+			"last_recording_error": c.records.lastError(),
 			"capabilities": map[string]bool{
 				"options": true, "register": c.registrationEnabled(), "calls": c.callsEnabled(),
 				"recording": c.records != nil, "event_logger": false,

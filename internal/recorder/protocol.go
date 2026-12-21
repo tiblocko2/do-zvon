@@ -6,8 +6,9 @@ import "time"
 // nanoseconds since Start, original RTP datagram), then JSON End. The server
 // acknowledges only after publishing the WAV and metadata.
 type Start struct {
-	From, To string
-	Started  time.Time
+	From    string    `json:"from"`
+	To      string    `json:"to"`
+	Started time.Time `json:"started"`
 }
 type End struct {
 	Elapsed time.Duration

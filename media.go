@@ -80,7 +80,7 @@ func (b *mediaBridge) close() {
 	b.callee.Close()
 	b.wg.Wait()
 	if b.record != nil {
-		close(b.record.frames)
+		b.record.finish()
 	}
 }
 

@@ -22,6 +22,7 @@ type recordClient struct {
 	base, token string
 	client      *http.Client
 	failures    atomic.Uint64
+	lastFailure atomic.Pointer[recorder.Start]
 	mu          sync.Mutex
 	stopping    chan struct{}
 	wg          sync.WaitGroup
@@ -40,6 +41,14 @@ func (s *recordClient) errors() uint64 {
 	}
 	return s.failures.Load()
 }
+
+func (s *recordClient) lastError() *recorder.Start {
+	if s == nil {
+		return nil
+	}
+	return s.lastFailure.Load()
+}
+
 func (s *recordClient) stop() {
 	s.mu.Lock()
 	close(s.stopping)
@@ -48,9 +57,10 @@ func (s *recordClient) stop() {
 }
 
 type recording struct {
-	start  recorder.Start
-	frames chan []byte
-	drops  atomic.Uint64
+	start   recorder.Start
+	frames  chan []byte
+	drops   atomic.Uint64
+	elapsed atomic.Int64
 }
 
 func (s *recordClient) start(from, to string) *recording {
@@ -67,6 +77,7 @@ func (s *recordClient) start(from, to string) *recording {
 	r := &recording{start: recorder.Start{From: from, To: to, Started: time.Now()}, frames: make(chan []byte, 256)}
 	s.wg.Go(func() {
 		if err := s.stream(r); err != nil {
+			s.lastFailure.Store(&r.start)
 			s.failures.Add(1)
 			log.Printf("Recorder: %v", err)
 		}
@@ -89,6 +100,11 @@ func (r *recording) push(channel int, packet []byte) {
 	default:
 		r.drops.Add(1)
 	}
+}
+
+func (r *recording) finish() {
+	r.elapsed.Store(int64(time.Since(r.start.Started)))
+	close(r.frames)
 }
 
 func (s *recordClient) stream(r *recording) error {
@@ -116,7 +132,11 @@ func (s *recordClient) stream(r *recording) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if !ok {
 			defer cancel()
-			if err = wsjson.Write(ctx, conn, recorder.End{Elapsed: time.Since(r.start.Started), Dropped: r.drops.Load()}); err != nil {
+			elapsed := time.Duration(r.elapsed.Load())
+			if elapsed == 0 {
+				elapsed = time.Since(r.start.Started)
+			}
+			if err = wsjson.Write(ctx, conn, recorder.End{Elapsed: elapsed, Dropped: r.drops.Load()}); err != nil {
 				return err
 			}
 			var id string
@@ -149,6 +169,7 @@ func (s *recordClient) proxy(w http.ResponseWriter, r *http.Request) {
 		}
 		path += "/" + url.PathEscape(id)
 		timeout = 2 * time.Minute
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()

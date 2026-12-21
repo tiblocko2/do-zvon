@@ -3,11 +3,18 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -o /pbx . && CGO_ENABLED=0 go build -o /recorder ./cmd/recorder
 RUN mkdir /data && chown 65532:65532 /data
-FROM scratch
-COPY --from=build /pbx /pbx
-COPY --from=build /recorder /recorder
+FROM build AS build-recorder
+RUN CGO_ENABLED=0 go build -o /recorder ./cmd/recorder
+FROM build AS build-pbx
+RUN CGO_ENABLED=0 go build -o /pbx .
+FROM scratch AS base
 COPY --from=build --chown=65532:65532 /data /data
 USER 65532:65532
+FROM base AS recorder
+COPY --from=build-recorder /recorder /recorder
+ENTRYPOINT ["/recorder"]
+FROM base AS pbx
+COPY --from=build-pbx /pbx /pbx
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ENTRYPOINT ["/pbx"]
