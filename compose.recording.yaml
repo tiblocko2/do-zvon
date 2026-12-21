@@ -1,0 +1,26 @@
+services:
+  branch1:
+    environment:
+      DO_ZVON_RECORDER_URL: http://recorder1:8090
+      DO_ZVON_RECORDER_TOKEN: ${RECORDER1_TOKEN:?Set a separate recorder key for branch 1}
+  branch2:
+    environment:
+      DO_ZVON_RECORDER_URL: http://recorder2:8090
+      DO_ZVON_RECORDER_TOKEN: ${RECORDER2_TOKEN:?Set a separate recorder key for branch 2}
+  recorder1:
+    build: .
+    entrypoint: ["/recorder"]
+    command: ["-http", "0.0.0.0:8090", "-dir", "/data/recordings"]
+    environment:
+      DO_ZVON_RECORDER_TOKEN: ${RECORDER1_TOKEN:?Set a separate recorder key for branch 1}
+    volumes: ["recorder1-data:/data"]
+  recorder2:
+    build: .
+    entrypoint: ["/recorder"]
+    command: ["-http", "0.0.0.0:8090", "-dir", "/data/recordings"]
+    environment:
+      DO_ZVON_RECORDER_TOKEN: ${RECORDER2_TOKEN:?Set a separate recorder key for branch 2}
+    volumes: ["recorder2-data:/data"]
+volumes:
+  recorder1-data:
+  recorder2-data:

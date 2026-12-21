@@ -2,5 +2,7 @@
 !*.go
 !go.mod
 !go.sum
+!internal/recorder/*.go
+!cmd/recorder/*.go
 !web/
 !web/**

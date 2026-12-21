@@ -19,7 +19,7 @@ var assets embed.FS
 type control struct {
 	mu         sync.RWMutex
 	allocation *allocation
-	records    *recordStore
+	records    *recordClient
 	CompanyID  string            `json:"company_id,omitempty"`
 	BranchID   string            `json:"branch_id,omitempty"`
 	Domain     string            `json:"domain"`
@@ -73,8 +73,8 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 	api.HandleFunc("POST /api/accounts", c.writeAccount)
 	api.HandleFunc("PUT /api/accounts/{number}", c.writeAccount)
 	api.HandleFunc("DELETE /api/accounts/{number}", c.writeAccount)
-	api.HandleFunc("GET /api/recordings", c.records.list)
-	api.HandleFunc("GET /api/recordings/{id}", c.records.download)
+	api.HandleFunc("GET /api/recordings", c.records.proxy)
+	api.HandleFunc("GET /api/recordings/{id}", c.records.proxy)
 	static, _ := fs.Sub(assets, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
 	api.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {

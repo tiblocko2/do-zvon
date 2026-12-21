@@ -35,7 +35,7 @@ func main() {
 	domain := flag.String("domain", "branch1.pbx.test", "allowed SIP domain")
 	webAddress := flag.String("http", "127.0.0.1:8080", "web control address")
 	configPath := flag.String("config", "pbx-config.json", "persistent configuration path")
-	recordDir := flag.String("recordings", "", "enable stereo WAV recording in this branch directory")
+	recordURL := flag.String("recorder", os.Getenv("DO_ZVON_RECORDER_URL"), "branch Recorder service URL")
 	planPath := flag.String("plan", "", "read-only company plan JSON")
 	companyID := flag.String("company-id", "", "company identifier in the plan")
 	branchID := flag.String("branch-id", "", "branch identifier in the plan")
@@ -62,8 +62,8 @@ func main() {
 	if err := c.bind(allocation); err != nil {
 		log.Fatal(err)
 	}
-	if *recordDir != "" {
-		c.records, err = newRecordStore(*recordDir)
+	if *recordURL != "" {
+		c.records, err = newRecordClient(*recordURL, os.Getenv("DO_ZVON_RECORDER_TOKEN"))
 		if err != nil {
 			log.Fatal(err)
 		}

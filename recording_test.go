@@ -1,14 +1,14 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"github.com/tiblocko2/do-zvon/internal/recorder"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/pion/rtp"
 	"github.com/zaf/g711"
 )
 
@@ -28,7 +28,7 @@ func checkRecording(t *testing.T, c *control, ulaw bool) {
 	}
 	get("", "", 401)
 	get("/config.json", "key", 404)
-	var rows []recordInfo
+	var rows []recorder.Info
 	deadline := time.Now().Add(2 * time.Second)
 	for len(rows) == 0 && time.Now().Before(deadline) {
 		if err := json.Unmarshal(get("", "key", 200), &rows); err != nil {
@@ -69,53 +69,63 @@ func checkRecording(t *testing.T, c *control, ulaw bool) {
 	}
 }
 
-func TestRecorderTiming(t *testing.T) {
-	f, err := os.CreateTemp(t.TempDir(), "audio")
+func testRecorder(t *testing.T) *recordClient {
+	key := rand.Text() + rand.Text()
+	h, err := recorder.New(t.TempDir(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	now := time.Now()
-	r := &recording{recordInfo: recordInfo{Started: now}, frames: make(chan audioFrame, 6)}
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	c, err := newRecordClient(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.stop)
+	return c
+}
+func testRows(t *testing.T, c *control) []recorder.Info {
+	w := httptest.NewRecorder()
+	c.records.proxy(w, httptest.NewRequest("GET", "/api/recordings", nil))
+	var rows []recorder.Info
+	if json.Unmarshal(w.Body.Bytes(), &rows) != nil {
+		t.Fatal(w.Code)
+	}
+	return rows
+}
+func TestRecorderTiming(t *testing.T) {
+	s := testRecorder(t)
+	r := s.start("101", "102")
 	for _, i := range []uint32{0, 3, 1, 110} {
 		if i == 3 {
-			r.push(1, &rtp.Packet{Header: rtp.Header{Timestamp: 5555}, Payload: []byte{0x51}}, now.Add(40*time.Millisecond))
+			sendTimed(r, 1, 5555, 40)
 		}
-		// Cross timestamp wraparound, reorder two packets and leave a gap.
-		r.push(0, &rtp.Packet{Header: rtp.Header{Timestamp: 0xffffff00 + 160*i}, Payload: []byte{0x32}}, now.Add(time.Duration(i)*20*time.Millisecond))
+		sendTimed(r, 0, 0xffffff00+160*i, i*20)
 	}
-	// A frame queued after the first second has been flushed must be counted.
-	r.push(1, &rtp.Packet{Header: rtp.Header{Timestamp: 5715}, Payload: []byte{0x51}}, now.Add(60*time.Millisecond))
+	sendTimed(r, 1, 5715, 60)
 	close(r.frames)
-	w := &stereoWriter{out: f}
-	if err = w.stream(r, nil); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(f.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	sample := func(i, ch int) int16 { return int16(binary.LittleEndian.Uint16(data[44+4*i+2*ch:])) }
-	if r.Dropped != 1 || sample(0, 0) != g711.DecodeUlawFrame(0x32) || sample(160, 0) == 0 || sample(320, 0) != 0 ||
-		sample(320, 1) != g711.DecodeUlawFrame(0x51) || sample(480, 0) == 0 || sample(17600, 0) == 0 {
-		t.Fatal("channel timing is wrong")
+	s.wg.Wait()
+	rows := testRows(t, &control{records: s})
+	if len(rows) != 1 || rows[0].Dropped != 1 || rows[0].Duration != 2220 || rows[0].Packets != [2]int{4, 1} {
+		t.Fatal(rows)
 	}
 }
-
+func sendTimed(r *recording, ch byte, ts, ms uint32) {
+	frame := append(make([]byte, 9), packet(0, 0x32)...)
+	frame[0] = ch
+	binary.BigEndian.PutUint64(frame[1:], uint64(ms)*1000000)
+	binary.BigEndian.PutUint32(frame[13:], ts)
+	r.frames <- frame
+}
 func TestRecorderFailure(t *testing.T) {
-	s, err := newRecordStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Remove(s.dir); err != nil {
-		t.Fatal(err)
-	}
+	s := testRecorder(t)
+	s.token = rand.Text() + rand.Text()
 	r := s.start("101", "102")
 	for range 1000 {
-		r.push(0, &rtp.Packet{Payload: []byte{0x55}}, time.Now())
+		r.push(0, packet(0, 0x55))
 	}
 	close(r.frames)
-	s.stop()
+	s.wg.Wait()
 	if s.errors() != 1 || r.drops.Load() == 0 {
 		t.Fatal("missing failure diagnostics")
 	}

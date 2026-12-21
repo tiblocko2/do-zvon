@@ -6,7 +6,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"net/netip"
-	"os"
+
 	"path/filepath"
 	"strings"
 	"testing"
@@ -144,11 +144,7 @@ func TestInternalCalls(t *testing.T) {
 			defer socket.Close()
 			addr := socket.LocalAddr().String()
 			c := &control{Domain: "branch.test", path: filepath.Join(t.TempDir(), "pbx.json")}
-			c.records, err = newRecordStore(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer c.records.stop()
+			c.records = testRecorder(t)
 			ringTimeout := 30 * time.Second
 			if scenario == "timeout" {
 				ringTimeout = 350 * time.Millisecond
@@ -177,8 +173,8 @@ func TestInternalCalls(t *testing.T) {
 			if scenario == "caller-bye" || scenario == "callee-bye" {
 				checkRecording(t, c, scenario == "callee-bye")
 			} else if scenario != "forged-bye" {
-				if entries, err := os.ReadDir(c.records.dir); err != nil || len(entries) != 0 {
-					t.Fatal("unexpected recording", entries, err)
+				if len(testRows(t, c)) != 0 {
+					t.Fatal("unexpected recording")
 				}
 			}
 		})

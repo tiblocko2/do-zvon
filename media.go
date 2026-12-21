@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/pion/rtp"
 )
@@ -56,7 +55,7 @@ type mediaBridge struct {
 	ip             netip.Addr
 	offer          audio
 	wg             sync.WaitGroup
-	store          *recordStore
+	store          *recordClient
 	from, to       string
 	record         *recording
 }
@@ -163,7 +162,7 @@ func (p *mediaPeer) forward(other *mediaPeer, allowed [128]bool, record *recordi
 			_, _ = other.conn.WriteToUDPAddrPort(buf[:n], dst)
 		}
 		if record != nil {
-			record.push(channel, &packet, time.Now())
+			record.push(channel, buf[:n])
 		}
 	}
 }
