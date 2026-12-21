@@ -5,3 +5,5 @@ company.local.json
 *.key
 .agents/
 graphify-out/
+recordings/
+*.wav

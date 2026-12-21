@@ -7,10 +7,11 @@ let session;
 let timer;
 let pendingRefresh;
 let lastAccounts;
+let lastRecords;
 
-async function api(path, { signal = session.signal, ...options } = {}) {
+async function api(path, { signal = session.signal, audio = false, ...options } = {}) {
   const response = await fetch('/api/' + path, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(audio ? 120000 : 10000)]),
     ...options,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
   });
@@ -20,6 +21,7 @@ async function api(path, { signal = session.signal, ...options } = {}) {
   if (response.status === 422) throw new Error('Достигнут лимит номеров филиала');
   if (response.status === 400 && path === 'config') throw new Error('Укажите SIP-домен в формате branch1.pbx.test');
   if (!response.ok) throw new Error(`Ошибка сервера (${response.status})`);
+  if (audio) return response.blob();
   return response.status === 204 ? null : response.json();
 }
 
@@ -51,6 +53,66 @@ function renderAccounts(accounts) {
     list.append(row);
   }
 }
+
+function renderRecords(data, rows) {
+  const enabled = data.capabilities.recording;
+  el('record-hint').textContent = enabled
+    ? 'Левый канал — звонящий, правый — ответивший. Здесь появятся последние 50 разговоров.'
+    : 'Запись выключена. Чтобы включить её, задайте каталог при запуске АТС.';
+  el('record-error').textContent = !rows ? 'Список записей недоступен'
+    : data.recording_errors ? `Не удалось сохранить разговоров с запуска узла — ${data.recording_errors}` : '';
+  el('record-count').textContent = enabled && rows ? `Записей · ${rows.length}` : '';
+  const snapshot = JSON.stringify(rows);
+  if (lastRecords === snapshot) return;
+  lastRecords = snapshot;
+  el('record-list').replaceChildren();
+  for (const row of rows || []) {
+    const item = el('record-row').content.firstElementChild.cloneNode(true);
+    const seconds = Math.floor(row.duration_ms / 1000);
+    const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    const title = `${row.from} → ${row.to}`;
+    item.querySelector('strong').textContent = title;
+    item.querySelector('p').textContent = new Date(row.started).toLocaleString('ru-RU') + ' · ' + duration;
+    const [left, right] = row.packets;
+    const state = item.querySelector('span');
+    state.textContent = row.dropped ? `Пропуски · ${row.dropped}` : left && right ? 'Оба канала'
+      : left ? 'Только левый канал' : right ? 'Только правый канал' : 'Нет RTP';
+    state.className = left && right && !row.dropped ? 'status active' : 'status';
+    item.querySelector('button').onclick = () => playRecord(row, title);
+    el('record-list').append(item);
+  }
+}
+
+const audio = el('player').querySelector('audio');
+let loading;
+async function playRecord(row, title) {
+  loading = new AbortController();
+  const signal = AbortSignal.any([loading.signal, session.signal]);
+  el('record-title').textContent = title;
+  el('record-detail').textContent = 'Загрузка записи…';
+  audio.hidden = el('download').hidden = true;
+  el('player').showModal();
+  try {
+    const blob = await api('recordings/' + row.id, { audio: true, signal });
+    if (signal.aborted) return;
+    audio.src = el('download').href = URL.createObjectURL(blob);
+    el('download').download = `do-zvon-${row.from}-${row.to}-${row.id}.wav`;
+    el('record-detail').textContent = `RTP-пакеты · слева ${row.packets[0]}, справа ${row.packets[1]} · пропущено при записи ${row.dropped}`;
+    audio.hidden = el('download').hidden = false;
+    audio.play().catch(() => {});
+  } catch {
+    if (!signal.aborted) el('record-detail').textContent = 'Не удалось загрузить запись';
+  }
+}
+el('close-player').onclick = () => el('player').close();
+el('player').onclose = () => {
+  loading?.abort();
+  audio.pause();
+  URL.revokeObjectURL(audio.src);
+  audio.removeAttribute('src');
+  audio.load();
+  el('download').removeAttribute('href');
+};
 
 function showSubscription(data, used) {
   const plan = data.subscription;
@@ -94,8 +156,12 @@ async function refresh(initial = false) {
   pendingRefresh = new AbortController();
   const { signal } = pendingRefresh;
   try {
-    const [data, accounts] = await Promise.all([api('status', { signal }), api('accounts', { signal })]);
+    const [data, accounts, records] = await Promise.all([
+      api('status', { signal }), api('accounts', { signal }), api('recordings', { signal }).catch(() => null)
+    ]);
+    if (signal.aborted) return;
     showNode(data, accounts);
+    renderRecords(data, records);
   } catch (error) {
     if (signal.aborted) return;
     if (initial) throw error;
@@ -203,6 +269,9 @@ el('account').onsubmit = async event => {
 };
 
 el('logout').onclick = () => {
+  el('player').close();
+  lastRecords = undefined;
+  el('record-list').replaceChildren();
   token = '';
   session.abort();
   pendingRefresh.abort();

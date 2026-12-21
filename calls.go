@@ -338,6 +338,8 @@ func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.Server
 	audioAnswer, ok := parseAudio(res.Body())
 	var body []byte
 	if ok && isSDP(res.GetHeader("Content-Type")) {
+		bridge.store = s.c.records
+		bridge.from, bridge.to = in.From().Address.User, in.Recipient.User
 		body = bridge.connect(audioAnswer, in.Source(), source)
 	}
 	if body == nil {

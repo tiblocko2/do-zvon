@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/pion/rtp"
 )
@@ -55,6 +56,9 @@ type mediaBridge struct {
 	ip             netip.Addr
 	offer          audio
 	wg             sync.WaitGroup
+	store          *recordStore
+	from, to       string
+	record         *recording
 }
 
 func (p *mediaPool) reserve(offer audio) (*mediaBridge, error) {
@@ -76,6 +80,9 @@ func (b *mediaBridge) close() {
 	b.caller.Close()
 	b.callee.Close()
 	b.wg.Wait()
+	if b.record != nil {
+		close(b.record.frames)
+	}
 }
 
 func localPort(c *net.UDPConn) uint16 {
@@ -106,8 +113,9 @@ func (b *mediaBridge) connect(answer audio, caller, callee string) []byte {
 	}
 	left := &mediaPeer{conn: b.caller, ip: a.Addr().Unmap(), sdp: b.offer.endpoint}
 	right := &mediaPeer{conn: b.callee, ip: c.Addr().Unmap(), sdp: answer.endpoint}
-	b.wg.Go(func() { left.forward(right, allowed) })
-	b.wg.Go(func() { right.forward(left, allowed) })
+	b.record = b.store.start(b.from, b.to)
+	b.wg.Go(func() { left.forward(right, allowed, b.record, 0) })
+	b.wg.Go(func() { right.forward(left, allowed, b.record, 1) })
 	return answer.describe(b.ip, localPort(b.caller))
 }
 
@@ -133,7 +141,7 @@ func (p *mediaPeer) accept(src netip.AddrPort) bool {
 	return src == p.remote
 }
 
-func (p *mediaPeer) forward(other *mediaPeer, allowed [128]bool) {
+func (p *mediaPeer) forward(other *mediaPeer, allowed [128]bool, record *recording, channel int) {
 	var buf [2049]byte
 	var packet rtp.Packet
 	for {
@@ -153,6 +161,9 @@ func (p *mediaPeer) forward(other *mediaPeer, allowed [128]bool) {
 		other.mu.Unlock()
 		if dst.IsValid() {
 			_, _ = other.conn.WriteToUDPAddrPort(buf[:n], dst)
+		}
+		if record != nil {
+			record.push(channel, &packet, time.Now())
 		}
 	}
 }

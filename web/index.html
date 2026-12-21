@@ -49,6 +49,10 @@
           </svg>
           Номера
         </a>
+        <a href="#records">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4"/></svg>
+          Записи
+        </a>
         <a href="#settings">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/>
@@ -136,6 +140,35 @@
               <button id="saveAccount" type="submit"></button>
             </div>
           </form>
+        </dialog>
+      </section>
+
+      <section id="records" tabindex="-1" class="panel">
+        <div class="section-heading">
+          <h2>Записи разговоров</h2>
+          <span id="record-count" class="refresh"></span>
+        </div>
+        <p id="record-hint"></p>
+        <p id="record-error" role="alert"></p>
+        <div id="record-list"></div>
+        <template id="record-row">
+          <div class="record-row">
+            <div><strong></strong><p></p></div>
+            <span></span>
+            <button class="secondary" type="button">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8Z"/></svg>
+              Слушать
+            </button>
+          </div>
+        </template>
+        <dialog id="player" class="panel" aria-labelledby="record-title">
+          <h2 id="record-title"></h2>
+          <p id="record-detail"></p>
+          <audio controls></audio>
+          <div class="controls">
+            <a id="download">Скачать WAV</a>
+            <button type="button" class="secondary" id="close-player">Закрыть</button>
+          </div>
         </dialog>
       </section>
 

@@ -19,6 +19,7 @@ var assets embed.FS
 type control struct {
 	mu         sync.RWMutex
 	allocation *allocation
+	records    *recordStore
 	CompanyID  string            `json:"company_id,omitempty"`
 	BranchID   string            `json:"branch_id,omitempty"`
 	Domain     string            `json:"domain"`
@@ -72,6 +73,8 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 	api.HandleFunc("POST /api/accounts", c.writeAccount)
 	api.HandleFunc("PUT /api/accounts/{number}", c.writeAccount)
 	api.HandleFunc("DELETE /api/accounts/{number}", c.writeAccount)
+	api.HandleFunc("GET /api/recordings", c.records.list)
+	api.HandleFunc("GET /api/recordings/{id}", c.records.download)
 	static, _ := fs.Sub(assets, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
 	api.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
@@ -87,9 +90,10 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 			"name": "do-zvon", "domain": domain, "sip_address": sipAddress,
 			"requests": c.requests.Load(), "rejected": c.rejected.Load(),
 			"subscription": c.allocation, "accounts_used": used, "accounts_limit": c.accountLimit(),
+			"recording_errors": c.records.errors(),
 			"capabilities": map[string]bool{
 				"options": true, "register": c.registrationEnabled(), "calls": c.callsEnabled(),
-				"recording": false, "event_logger": false,
+				"recording": c.records != nil, "event_logger": false,
 			},
 		})
 	})
@@ -131,7 +135,7 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'")
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
 	})

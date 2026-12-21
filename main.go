@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/emiago/sipgo"
@@ -34,6 +35,7 @@ func main() {
 	domain := flag.String("domain", "branch1.pbx.test", "allowed SIP domain")
 	webAddress := flag.String("http", "127.0.0.1:8080", "web control address")
 	configPath := flag.String("config", "pbx-config.json", "persistent configuration path")
+	recordDir := flag.String("recordings", "", "enable stereo WAV recording in this branch directory")
 	planPath := flag.String("plan", "", "read-only company plan JSON")
 	companyID := flag.String("company-id", "", "company identifier in the plan")
 	branchID := flag.String("branch-id", "", "branch identifier in the plan")
@@ -59,6 +61,13 @@ func main() {
 	}
 	if err := c.bind(allocation); err != nil {
 		log.Fatal(err)
+	}
+	if *recordDir != "" {
+		c.records, err = newRecordStore(*recordDir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer c.records.stop()
 	}
 	ua, err := sipgo.NewUA()
 	if err != nil {
@@ -96,7 +105,7 @@ func main() {
 	if err := installCalls(ua, srv, c, *addr, *advertise, 30*time.Second, media); err != nil {
 		log.Fatal(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	web := &http.Server{Addr: *webAddress, Handler: c.handler(token, *advertise), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {

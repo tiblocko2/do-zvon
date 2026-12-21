@@ -5,3 +5,5 @@ pbx-config.json.tmp
 company.local.json
 graphify-out/
 .agents/skills/graphify/
+recordings/
+*.wav
