@@ -20,6 +20,7 @@ type control struct {
 	mu         sync.RWMutex
 	allocation *allocation
 	records    *recordClient
+	gateway    *gateway
 	CompanyID  string            `json:"company_id,omitempty"`
 	BranchID   string            `json:"branch_id,omitempty"`
 	Domain     string            `json:"domain"`
@@ -68,6 +69,7 @@ func (c *control) persist(domain, realm string, accounts map[string]string) erro
 }
 func (c *control) handler(token, sipAddress string) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /phone/socket", c.phoneSocket)
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/accounts", c.listAccounts)
 	api.HandleFunc("POST /api/accounts", c.writeAccount)
@@ -135,6 +137,7 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Permissions-Policy", "microphone=(self), camera=(), clipboard-read=()")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'")
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)

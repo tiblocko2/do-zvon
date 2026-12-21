@@ -1,0 +1,241 @@
+'use strict';
+
+const el = id => document.getElementById(id);
+const errors = {
+  403: 'Проверьте номер и пароль SIP',
+  404: 'Такого номера нет',
+  408: 'Нет ответа',
+  480: 'Телефон не в сети',
+  486: 'Номер занят или вызов отклонён',
+  487: 'Вызов отменён',
+  488: 'Не удалось согласовать звук. Проверьте WebRTC и поддержку G.711 PCMU.',
+  502: 'Не удалось установить соединение',
+  503: 'АТС временно недоступна'
+};
+let socket, context, call, ringtone;
+let extension = '';
+el('server').textContent = location.host;
+function notice(text, error = false) {
+  el('notice').textContent = text;
+  el('notice').classList.toggle('error', error);
+}
+function send(type, fields = {}) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...fields }));
+}
+function oscillator(frequency, volume, destination) {
+  const wave = context.createOscillator();
+  const gain = context.createGain();
+  wave.frequency.value = frequency;
+  gain.gain.value = volume;
+  wave.connect(gain).connect(destination);
+  wave.start();
+  return wave;
+}
+function ring(incoming) {
+  stopRing();
+  const beep = () => {
+    const wave = oscillator(incoming ? 740 : 425, 0.05, context.destination);
+    wave.stop(context.currentTime + (incoming ? 0.35 : 0.8));
+  };
+  beep();
+  ringtone = setInterval(beep, incoming ? 1500 : 4000);
+}
+function stopRing() {
+  clearInterval(ringtone);
+}
+function finish(text, error = false) {
+  if (!call) return;
+  const current = call;
+  call = null;
+  stopRing();
+  clearInterval(current.timer);
+  current.tone?.stop();
+  current.stream?.getTracks().forEach(t => t.stop());
+  current.pc?.close();
+  el('remote').srcObject = null;
+  el('call').hidden = true;
+  el('dialer').hidden = false;
+  el('exit').disabled = false;
+  document.title = 'Телефон · do-zvon';
+  notice(text, error);
+}
+function logout(text = '') {
+  socket?.close();
+  socket = null;
+  finish('');
+  extension = '';
+  el('line').hidden = el('exit').hidden = true;
+  el('signin').hidden = el('login-button').disabled = false;
+  el('pass').value = el('target').value = '';
+  el('tone').checked = false;
+  notice(text, !!text);
+}
+el('exit').onclick = () => logout();
+window.addEventListener('pagehide', () => logout());
+
+el('signin').onsubmit = event => {
+  event.preventDefault();
+  if (!isSecureContext || !window.RTCPeerConnection) {
+    notice('Откройте телефон через HTTPS или 127.0.0.1 в браузере с WebRTC.', true);
+    return;
+  }
+  context ??= new AudioContext();
+  context.resume();
+  notice('Подключение…');
+  el('login-button').disabled = true;
+  const url = new URL('/phone/socket', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const conn = socket = new WebSocket(url);
+  conn.onopen = () => {
+    if (socket !== conn) return;
+    send('login', { number: el('user').value, password: el('pass').value });
+    el('pass').value = '';
+  };
+  conn.onmessage = e => {
+    if (socket === conn) receive(JSON.parse(e.data));
+  };
+  conn.onclose = () => {
+    if (socket === conn) logout(extension ? 'Регистрация завершена. Подключитесь снова.' : 'Нет связи с АТС или звонки отключены.');
+  };
+};
+
+function begin(id, number, incoming) {
+  notice('');
+  call = { id, number, incoming };
+  el('exit').disabled = el('dialer').hidden = true;
+  el('call').hidden = false;
+  el('peer').textContent = number;
+  el('phase').textContent = incoming ? 'Входящий вызов' : 'Подключение…';
+  el('answer').hidden = !incoming;
+  el('mute').hidden = el('sound').hidden = true;
+  el('hangup').textContent = incoming ? 'Отклонить' : 'Отменить';
+  el('source').textContent = el('tone').checked ? 'Тестовый тон · микрофон выключен' : '';
+  if (incoming) {
+    document.title = 'Входящий · ' + number;
+    ring(true);
+  }
+}
+
+function receive(msg) {
+  if (msg.type === 'error') return logout(errors[msg.code] || 'Ошибка подключения');
+  if (msg.type === 'ready') {
+    extension = msg.number;
+    el('extension').textContent = extension + ' · В сети';
+    el('domain-name').textContent = msg.domain;
+    el('rec').hidden = !msg.recording;
+    el('signin').hidden = true;
+    el('line').hidden = el('exit').hidden = false;
+    notice('');
+    el('target').focus();
+    return;
+  }
+  if (msg.type === 'incoming') {
+    if (call) return send('hangup', { id: msg.id });
+    return begin(msg.id, msg.number, true);
+  }
+  if (!call || call.id !== msg.id) return;
+  const current = call;
+  switch (msg.type) {
+    case 'sdp':
+      current.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+        .catch(() => fail(current, errors[488]));
+      break;
+    case 'ringing':
+      el('phase').textContent = 'Вызов…';
+      ring(false);
+      break;
+    case 'connected': {
+      stopRing();
+      el('hangup').textContent = 'Завершить';
+      el('mute').hidden = false;
+      el('mute').textContent = current.tone ? 'Выключить тон' : 'Выключить микрофон';
+      const start = Date.now();
+      const tick = () => {
+        const sec = Math.floor((Date.now() - start) / 1000);
+        el('phase').textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+      };
+      tick();
+      current.timer = setInterval(tick, 500);
+      break;
+    }
+    case 'end':
+      finish(msg.code ? errors[msg.code] || 'Ошибка SIP ' + msg.code : current.timer ? 'Разговор завершён' : 'Вызов завершён', !!msg.code);
+  }
+}
+
+function fail(current, text) {
+  if (current !== call) return;
+  send('hangup', { id: current.id });
+  finish(text, true);
+}
+async function connect() {
+  const current = call;
+  stopRing();
+  el('answer').hidden = true;
+  el('phase').textContent = 'Подключение…';
+  try {
+    await context.resume();
+    if (call !== current) return;
+    if (el('tone').checked) {
+      const dest = context.createMediaStreamDestination();
+      current.tone = oscillator(current.incoming ? 660 : 440, 0.22, dest);
+      current.stream = dest.stream;
+    } else {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (call !== current) return stream.getTracks().forEach(track => track.stop());
+      current.stream = stream;
+    }
+    const pc = current.pc = new RTCPeerConnection({ iceServers: [] });
+    pc.ontrack = e => {
+      if (current !== call) return;
+      el('remote').srcObject = new MediaStream([e.track]);
+      el('remote').play().catch(() => { if (current === call) el('sound').hidden = false; });
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') fail(current, 'Соединение WebRTC потеряно');
+    };
+    const track = current.stream.getAudioTracks()[0];
+    track.onended = () => fail(current, 'Микрофон отключён');
+    pc.addTrack(track, current.stream);
+    await pc.setLocalDescription(await pc.createOffer());
+    if (call !== current) return;
+    send(current.incoming ? 'answer' : 'dial', {
+      id: current.id, number: current.number, sdp: pc.localDescription.sdp
+    });
+  } catch {
+    fail(current, 'Не удалось подключить звук. Проверьте микрофон и разрешение на его использование.');
+  }
+}
+el('dialer').onsubmit = event => {
+  event.preventDefault();
+  if (call) return;
+  if (el('target').value === extension) return notice('Введите номер другого абонента', true);
+  begin(crypto.randomUUID(), el('target').value, false);
+  connect();
+};
+el('answer').onclick = connect;
+el('hangup').onclick = () => {
+  send('hangup', { id: call.id });
+  finish(call.timer ? 'Разговор завершён' : 'Вызов завершён');
+};
+el('mute').onclick = () => {
+  const track = call.stream.getAudioTracks()[0];
+  track.enabled = !track.enabled;
+  el('mute').textContent = (track.enabled ? 'Выключить ' : 'Включить ') + (call.tone ? 'тон' : 'микрофон');
+};
+el('sound').onclick = async () => {
+  await el('remote').play();
+  el('sound').hidden = true;
+};
+for (const digit of '1234567890') {
+  const key = document.createElement('button');
+  key.type = 'button';
+  key.className = 'secondary';
+  key.textContent = digit;
+  key.onclick = () => {
+    if (el('target').value.length < 12) el('target').value += digit;
+  };
+  el('pad').insertBefore(key, el(digit === '0' ? 'back' : 'clear'));
+}
+el('clear').onclick = () => { el('target').value = ''; };
+el('back').onclick = () => { el('target').value = el('target').value.slice(0, -1); };

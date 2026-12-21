@@ -102,6 +102,9 @@ p:empty { display: none; }
 #auth button { width: 100%; margin-top: 20px; }
 #auth input, #auth button { min-height: 48px; }
 #token-hint { margin-top: 20px; }
+.open-phone { display: block; color: var(--mint); text-decoration: none; }
+.open-phone:hover { text-decoration: underline; }
+#login .open-phone { margin-top: 20px; text-align: center; }
 
 /* Node navigation */
 #workspace { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }

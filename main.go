@@ -102,6 +102,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	c.gateway, err = newGateway(*addr, media)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer c.gateway.mux.Close()
 	if err := installCalls(ua, srv, c, *addr, *advertise, 30*time.Second, media); err != nil {
 		log.Fatal(err)
 	}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Телефон · do-zvon</title>
+  <link rel="icon" href="/signal.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/phone.css">
+  <script src="/phone.js" defer></script>
+</head>
+<body>
+  <main class="panel">
+    <header>
+      <div class="brand"><img src="/signal.svg" width="30" height="30" alt="">do-zvon</div>
+      <button type="button" class="secondary" id="exit" hidden>Выйти</button>
+    </header>
+    <form id="signin">
+      <h1>Софтфон</h1>
+      <p id="server"></p>
+      <label for="user">Внутренний номер</label>
+      <input id="user" type="tel" inputmode="numeric" placeholder="101" maxlength="12" pattern="[0-9]{2,12}" required autocomplete="off">
+      <label for="pass">Пароль SIP</label>
+      <input id="pass" type="password" maxlength="128" autocomplete="off" required>
+      <button id="login-button" type="submit">Подключиться</button>
+      <p>Используйте номер и пароль своего филиала. Вход отключит другой телефон с тем же номером.</p>
+    </form>
+    <section id="line" hidden>
+      <div class="identity">
+        <strong class="status active" id="extension"></strong>
+        <span id="rec" hidden>Запись включена</span>
+      </div>
+      <p id="domain-name"></p>
+      <form id="dialer">
+        <label for="target">Кому позвонить</label>
+        <input id="target" type="tel" inputmode="numeric" placeholder="Номер" maxlength="12" pattern="[0-9]{2,12}" required autocomplete="off">
+        <div id="pad">
+          <button type="button" class="secondary" id="clear" aria-label="Очистить">Сброс</button>
+          <button type="button" class="secondary" id="back" aria-label="Стереть цифру">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4h13v16H9l-7-8Z M12 9l6 6m-6 0 6-6"/></svg>
+          </button>
+        </div>
+        <button type="submit" id="dial">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5q0-2 2-2h4l2 5-3 3q2 4 6 6l3-3 5 2v4q0 2-2 2Q3 20 3 5Z"/></svg>
+          Позвонить
+        </button>
+        <label class="test"><input id="tone" type="checkbox"> Тестовый тон вместо микрофона</label>
+      </form>
+      <section id="call" hidden>
+        <div class="portrait"><img src="/signal.svg" width="52" height="52" alt=""></div>
+        <h1 id="peer"></h1>
+        <p id="phase" role="status"></p>
+        <p id="source"></p>
+        <button id="answer" hidden>Ответить</button>
+        <button id="mute" class="secondary" hidden>Выключить микрофон</button>
+        <button id="sound" class="secondary" hidden>Включить звук</button>
+        <button id="hangup">Завершить</button>
+      </section>
+    </section>
+    <p id="notice" role="status"></p>
+    <audio id="remote" autoplay></audio>
+  </main>
+</body>
+</html>
