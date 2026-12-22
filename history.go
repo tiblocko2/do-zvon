@@ -21,9 +21,20 @@ func (c *eventClient) begin(from, to string, now time.Time) *callTrace {
 	if c == nil {
 		return nil
 	}
-	t := &callTrace{client: c, call: events.Call{ID: rand.Text(), From: from, To: to, Started: now}, code: 502, reason: "error"}
+	id := rand.Text()
+	t := &callTrace{client: c, call: events.Call{ID: id, LinkedID: id, From: from, To: to, Started: now}, code: 502, reason: "error"}
 	t.emit("started", "")
 	return t
+}
+
+func (t *callTrace) next(from, to string) *callTrace { return t.linked(from, to, "") }
+func (t *callTrace) linked(from, to, third string) *callTrace {
+	if t == nil {
+		return nil
+	}
+	next := &callTrace{client: t.client, call: events.Call{ID: rand.Text(), LinkedID: t.call.LinkedID, From: from, To: to, Third: third, Started: time.Now()}, code: 502, reason: "error"}
+	next.emit("started", "")
+	return next
 }
 
 func (t *callTrace) emit(kind, id string) {

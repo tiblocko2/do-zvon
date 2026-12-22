@@ -6,6 +6,7 @@ const errors = {
   404: 'Такого номера нет',
   408: 'Нет ответа',
   480: 'Телефон не в сети',
+  481: 'Вызов уже недоступен или его состояние изменилось',
   486: 'Номер занят',
   603: 'Вызов отклонён',
   487: 'Вызов отменён',
@@ -110,6 +111,8 @@ function begin(id, number, incoming) {
   el('peer').textContent = number;
   el('phase').textContent = incoming ? 'Входящий вызов' : 'Подключение…';
   el('answer').hidden = !incoming;
+  el('call-tools').hidden = true;
+  el('destination').value = '';
   el('mute').hidden = el('sound').hidden = true;
   el('hangup').textContent = incoming ? 'Отклонить' : 'Отменить';
   el('source').textContent = el('tone').checked ? 'Тестовый тон · микрофон выключен' : '';
@@ -126,6 +129,11 @@ function receive(msg) {
     el('extension').textContent = extension + ' · В сети';
     el('domain-name').textContent = msg.domain;
     el('rec').hidden = !msg.recording;
+    el('pickup').hidden = !msg.pickup;
+    el('claim').querySelector('summary').textContent = msg.pickup ? 'Парковка и перехват' : 'Парковка';
+    el('claim-note').textContent = msg.pickup
+      ? 'В поле выше укажите номер коллеги из группы. Для своей парковки оставьте поле пустым. Затем ответьте на вызов.'
+      : 'Можно вернуть свой припаркованный вызов. Для этого ответьте на обратный звонок.';
     el('signin').hidden = true;
     el('line').hidden = el('exit').hidden = false;
     notice('');
@@ -136,9 +144,19 @@ function receive(msg) {
     if (call) return send('hangup', { id: msg.id });
     return begin(msg.id, msg.number, true);
   }
+  if (msg.type === 'control-result') {
+    if (msg.id && msg.id !== call?.id) return;
+    if (call) call.parking = false;
+    if (!msg.code) return notice('Ожидайте входящего вызова');
+    return notice(msg.code === 403 ? 'Операция недоступна для этого номера' : errors[msg.code] || 'Не удалось выполнить действие', true);
+  }
   if (!call || call.id !== msg.id) return;
   const current = call;
   switch (msg.type) {
+    case 'state':
+      showControls(msg.state, msg.number);
+      if (msg.code) notice((errors[msg.code] || 'Соединение не удалось') + '. Исходный разговор восстановлен.', true);
+      break;
     case 'sdp':
       current.localAudio = msg.local_audio;
       current.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
@@ -159,6 +177,7 @@ function receive(msg) {
       break;
     case 'connected': {
       stopRing();
+      showControls('talk', current.number);
       el('hangup').textContent = 'Завершить';
       el('mute').hidden = false;
       el('mute').textContent = current.tone ? 'Выключить тон' : 'Выключить микрофон';
@@ -172,8 +191,49 @@ function receive(msg) {
       break;
     }
     case 'end':
-      finish(msg.code ? errors[msg.code] || 'Ошибка SIP ' + msg.code : current.timer ? 'Разговор завершён' : 'Вызов завершён', !!msg.code);
+      finish(msg.code ? errors[msg.code] || 'Ошибка SIP ' + msg.code : current.parking ? 'Вызов на парковке ' + extension + '. Возврат через минуту.' : current.timer ? 'Разговор завершён' : 'Вызов завершён', !!msg.code);
   }
+}
+
+function showControls(state, peer) {
+  const direct = state === 'talk' || state === 'hold';
+  call.parking = false;
+  notice('');
+  el('call-tools').hidden = false;
+  el('peer').textContent = state === 'conference' ? 'Конференция' : peer || call.number;
+  el('call-state').textContent = {
+    hold: 'Абонент слышит музыку', waiting: 'Вас поставили на удержание',
+    dialing: 'Вызываем коллегу. Абонент на удержании.',
+    consulting: 'Разговор с коллегой. Абонент вас не слышит.',
+    guest: 'Консультация с коллегой', parked: 'Вызов на парковке',
+    conference: 'В разговоре три участника'
+  }[state] || '';
+  el('hold').hidden = state !== 'talk';
+  el('park').hidden = el('transfer').hidden = !direct;
+  el('complete').hidden = el('conference').hidden = state !== 'consulting';
+  el('resume').hidden = !['hold', 'dialing', 'consulting'].includes(state);
+  el('hangup').textContent = ['consulting', 'dialing'].includes(state) ? 'Завершить все вызовы' : 'Завершить';
+}
+
+for (const state of ['hold', 'resume', 'park', 'consult', 'blind', 'complete', 'conference', 'pickup', 'retrieve']) {
+  el(state).onclick = () => {
+    const idle = state === 'pickup' || state === 'retrieve';
+    const input = el(idle ? 'target' : 'destination');
+    let number = input.value;
+    if (state === 'retrieve' && (!number || el('pickup').hidden)) number = extension;
+    if (idle || state === 'consult' || state === 'blind') {
+      if (!/^[0-9]{2,12}$/.test(number) || (number === extension && state !== 'retrieve')) {
+        input.focus();
+        return notice('Укажите внутренний номер', true);
+      }
+    }
+    notice('');
+    if (state === 'park') {
+      call.parking = true;
+      el('target').value = '';
+    }
+    send('control', { id: call?.id, state, number });
+  };
 }
 
 function fail(current, text) {

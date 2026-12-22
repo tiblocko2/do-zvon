@@ -38,11 +38,22 @@ func main() {
 	recordURL := flag.String("recorder", os.Getenv("DO_ZVON_RECORDER_URL"), "branch Recorder service URL")
 	eventURL := flag.String("event-logger", os.Getenv("DO_ZVON_EVENT_URL"), "branch Event Logger service URL")
 	eventLimit := flag.Int64("outbox-limit", 10000, "maximum pending CEL events")
+	pickup := flag.String("pickup-group", os.Getenv("DO_ZVON_PICKUP_GROUP"), "comma-separated extensions allowed to pick up one another's calls")
 	planPath := flag.String("plan", "", "read-only company plan JSON")
 	companyID := flag.String("company-id", "", "company identifier in the plan")
 	branchID := flag.String("branch-id", "", "branch identifier in the plan")
 	flag.Parse()
 	c := &control{Domain: *domain, path: *configPath}
+	if *pickup != "" {
+		c.pickup = make(map[string]bool)
+		for _, item := range strings.Split(*pickup, ",") {
+			n := strings.TrimSpace(item)
+			if !numberPattern.MatchString(n) {
+				log.Fatal("invalid pickup group")
+			}
+			c.pickup[n] = true
+		}
+	}
 	if data, err := os.ReadFile(*configPath); err == nil {
 		if err := json.Unmarshal(data, c); err != nil {
 			log.Fatal(err)

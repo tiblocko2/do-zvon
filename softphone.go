@@ -19,6 +19,8 @@ import (
 
 type phoneMessage struct {
 	Type       string `json:"type"`
+	State      string `json:"state,omitempty"`
+	Pickup     bool   `json:"pickup,omitempty"`
 	ID         string `json:"id,omitempty"`
 	Number     string `json:"number,omitempty"`
 	Password   string `json:"password,omitempty"`
@@ -42,6 +44,8 @@ type webPhone struct {
 	localAudio                       bool
 }
 type webCall struct {
+	sipID      string
+	updates    chan phoneMessage
 	phone      *webPhone
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -157,7 +161,9 @@ func (p *webPhone) serve() {
 			}
 		}
 	}()
-	p.send(phoneMessage{Type: "ready", Number: p.number, Domain: p.domain, Recording: p.c.records != nil})
+	p.c.phones.Store(p.source, p)
+	defer p.c.phones.Delete(p.source)
+	p.send(phoneMessage{Type: "ready", Number: p.number, Domain: p.domain, Recording: p.c.records != nil, Pickup: p.c.pickup[p.number]})
 	go p.keepAlive()
 	for {
 		var msg phoneMessage
@@ -178,7 +184,22 @@ func (p *webPhone) serve() {
 		}
 		p.mu.Lock()
 		call := p.active
+		var dialog string
+		if call != nil {
+			dialog = call.sipID
+		}
 		p.mu.Unlock()
+		if msg.Type == "control" {
+			claim := msg.State == "pickup" || msg.State == "retrieve"
+			if claim && call != nil || !claim && (call == nil || call.id != msg.ID || dialog == "") {
+				continue
+			}
+			code := p.c.switchboard.perform(operation{kind: msg.State, number: p.number, source: p.source, dialog: dialog, target: msg.Number})
+			if code != 0 || claim {
+				p.send(phoneMessage{Type: "control-result", ID: msg.ID, Code: code})
+			}
+			continue
+		}
 		if call == nil || call.id != msg.ID {
 			continue
 		}
@@ -284,12 +305,14 @@ func (p *webPhone) begin(id string, in *sipgo.DialogServerSession) *webCall {
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	call := &webCall{phone: p, ctx: ctx, cancel: cancel, id: id, incoming: in, answer: make(chan string, 1), done: make(chan struct{}), remoteEnd: make(chan struct{}, 1)}
+	call.updates = make(chan phoneMessage, 8)
 	if p.localAudio {
 		call.audioReady = make(chan struct{}, 1)
 		call.samples = make(chan []byte, 4)
 	}
 	if in != nil {
 		call.dialogID = in.ID
+		call.sipID = in.InviteRequest.CallID().Value()
 	}
 	p.active = call
 	return call
@@ -330,13 +353,24 @@ func (p *webPhone) dialog(req *sip.Request, tx sip.ServerTransaction) {
 	}
 }
 
-func (call *webCall) talk(bye func(context.Context) error) {
+func (call *webCall) talk(id string, bye func(context.Context) error) {
+	call.phone.mu.Lock()
+	call.sipID = id
+	call.phone.mu.Unlock()
 	call.phone.send(phoneMessage{Type: "connected", ID: call.id})
-	select {
-	case <-call.remoteEnd:
-		return
-	case <-call.ctx.Done():
-	case <-time.After(4 * time.Hour):
+	limit := time.After(4 * time.Hour)
+wait:
+	for {
+		select {
+		case msg := <-call.updates:
+			call.phone.send(msg)
+		case <-call.remoteEnd:
+			return
+		case <-call.ctx.Done():
+			break wait
+		case <-limit:
+			break wait
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -393,7 +427,7 @@ func (call *webCall) dial(msg phoneMessage) {
 	}
 	m.connect(answer.endpoint.Port())
 	code = 0
-	call.talk(dialog.Bye)
+	call.talk(req.CallID().Value(), dialog.Bye)
 }
 
 func (p *webPhone) invite(req *sip.Request, tx sip.ServerTransaction) {
@@ -438,6 +472,6 @@ func (p *webPhone) invite(req *sip.Request, tx sip.ServerTransaction) {
 			return
 		}
 		m.connect(offer.endpoint.Port())
-		call.talk(d.Bye)
+		call.talk(req.CallID().Value(), d.Bye)
 	}
 }

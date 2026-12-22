@@ -126,7 +126,8 @@ func (p *phone) follow(inv *sip.Request, res *sip.Response, method sip.RequestMe
 }
 
 func TestInternalCalls(t *testing.T) {
-	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer", "recorder-offline", "logger-offline", "web-phone"} {
+	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer", "recorder-offline", "logger-offline", "web-phone",
+		"hold", "blind", "consult", "return", "decline", "conference", "park", "recall", "pickup", "cancel-consult", "consult-timeout"} {
 		t.Run(scenario, func(t *testing.T) {
 			ua, err := sipgo.NewUA()
 			if err != nil {
@@ -143,11 +144,11 @@ func TestInternalCalls(t *testing.T) {
 			}
 			defer socket.Close()
 			addr := socket.LocalAddr().String()
-			c := &control{Domain: "branch.test", path: filepath.Join(t.TempDir(), "pbx.json")}
+			c := &control{Domain: "branch.test", path: filepath.Join(t.TempDir(), "pbx.json"), pickup: map[string]bool{"102": true, "103": true}}
 			c.records = testRecorder(t)
 			loggerOffline := withEvents(t, c)
 			ringTimeout := 30 * time.Second
-			if scenario == "timeout" {
+			if scenario == "timeout" || scenario == "consult-timeout" {
 				ringTimeout = 350 * time.Millisecond
 			}
 			pool, err := newMediaPool(addr, addr, 32000, 32999)
@@ -156,6 +157,9 @@ func TestInternalCalls(t *testing.T) {
 			}
 			if err = installCalls(ua, server, c, addr, addr, ringTimeout, pool); err != nil {
 				t.Fatal(err)
+			}
+			if scenario == "recall" {
+				c.switchboard.parkTimeout = 180 * time.Millisecond
 			}
 			server.OnRegister(func(r *sip.Request, tx sip.ServerTransaction) { _ = tx.Respond(c.register(r, time.Now())) })
 			go server.ServeUDP(socket)
@@ -171,6 +175,9 @@ func TestInternalCalls(t *testing.T) {
 			}
 			a, b := create("101"), create("102")
 			switch scenario {
+			case "hold", "blind", "consult", "return", "decline", "conference", "park", "recall", "pickup", "cancel-consult", "consult-timeout":
+				checkControls(t, c, a, b, create("103"), scenario)
+				return
 			case "logger-offline":
 				loggerOffline.Store(true)
 				exercise(t, a, b, "caller-bye")

@@ -7,9 +7,12 @@ const recordingStates = { off: 'Без записи', pending: 'Сохранен
 const changes = {
   started: 'Начало вызова', ringing: 'Идёт вызов', answered: 'Ответ',
   recording: 'Запись включена', saved: 'Запись сохранена', recording_failed: 'Сбой записи',
-  ended: 'Завершение вызова'
+  hold: 'Удержание', resume: 'Возврат к разговору', consult: 'Консультация', blind: 'Слепой перевод',
+  transfer: 'Перевод подтверждён', conference: 'Конференция', pickup: 'Перехват', park: 'Парковка',
+  recall: 'Возврат с парковки', retrieve: 'Снятие с парковки', ended: 'Завершение вызова'
 };
 const reasons = {
+  switch: 'Смена участников',
   caller: 'Завершил звонящий', callee: 'Завершил ответивший', cancel: 'Отменил звонящий',
   no_ack: 'Нет подтверждения ответа', error: 'Ошибка соединения', limit: 'Достигнут лимит времени'
 };
@@ -39,7 +42,8 @@ function historyRow(row) {
     summary.append(cell);
   }
   const date = new Date(row.started);
-  column(row.from + ' → ' + row.to, directions[row.direction]);
+  const title = row.third ? [row.from, row.to, row.third].join(' + ') : row.from + ' → ' + row.to;
+  column(title, row.third ? 'Конференция' : directions[row.direction]);
   column(clock.format(date), date.toLocaleDateString('ru-RU'));
   const state = results.get(row.result);
   column(row.missed ? 'Пропущен · ' + state : state, recordingStates[row.recording],
@@ -47,6 +51,11 @@ function historyRow(row) {
   column('Всего ' + durationText(row.duration_ms), 'Разговор ' + durationText(row.talk_ms));
   const timeline = document.createElement('div');
   timeline.className = 'timeline';
+  if (row.held_ms) {
+    const held = document.createElement('p');
+    held.textContent = 'На удержании · ' + durationText(row.held_ms);
+    timeline.append(held);
+  }
   for (const ev of row.events) {
     const line = document.createElement('p');
     const text = reasons[ev.reason] || changes[ev.kind];
@@ -61,7 +70,7 @@ function historyRow(row) {
     button.type = 'button';
     if (can('recordings.play')) {
       button.textContent = 'Слушать запись';
-      button.onclick = () => playRecord(file, row.from + ' → ' + row.to);
+      button.onclick = () => playRecord(file, title);
     } else if (can('recordings.download')) {
       button.textContent = 'Скачать WAV';
       button.onclick = () => downloadRecord(file, button, 'history-error');

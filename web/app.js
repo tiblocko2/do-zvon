@@ -90,7 +90,7 @@ function renderRecords(data, rows) {
     const item = el('record-row').content.firstElementChild.cloneNode(true);
     const seconds = Math.floor(row.duration_ms / 1000);
     const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-    const title = `${row.from} → ${row.to}`;
+    const title = row.third ? [row.from, row.to, row.third].join(' + ') : `${row.from} → ${row.to}`;
     item.querySelector('strong').textContent = title;
     item.querySelector('p').textContent = new Date(row.started).toLocaleString('ru-RU') + ' · ' + duration;
     const [left, right] = row.packets;

@@ -66,10 +66,10 @@ type recording struct {
 }
 
 func (s *recordClient) start(from, to string) *recording {
-	return s.startTracked(from, to, nil)
+	return s.startTracked(from, to, "", nil)
 }
 
-func (s *recordClient) startTracked(from, to string, trace *callTrace) *recording {
+func (s *recordClient) startTracked(from, to, third string, trace *callTrace) *recording {
 	if s == nil {
 		return nil
 	}
@@ -80,7 +80,7 @@ func (s *recordClient) startTracked(from, to string, trace *callTrace) *recordin
 		return nil
 	default:
 	}
-	r := &recording{start: recorder.Start{From: from, To: to, Started: time.Now()}, frames: make(chan []byte, 256)}
+	r := &recording{start: recorder.Start{From: from, To: to, Third: third, Started: time.Now()}, frames: make(chan []byte, 256)}
 	trace.emit("recording", "")
 	s.wg.Go(func() {
 		if err := s.stream(r); err != nil {
@@ -190,7 +190,7 @@ func (s *recordClient) serve(w http.ResponseWriter, r *http.Request) {
 		allowed := false
 		for _, row := range rows {
 			if u.Scope == "branch" || (u.Scope == "own" && u.Number != "" && !u.LinkedAt.IsZero() &&
-				!row.Started.Before(u.LinkedAt) && (row.From == u.Number || row.To == u.Number)) {
+				!row.Started.Before(u.LinkedAt) && (row.From == u.Number || row.To == u.Number || row.Third == u.Number)) {
 				visible = append(visible, row)
 				if row.ID == id {
 					allowed = true

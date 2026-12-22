@@ -51,6 +51,7 @@ type Info struct {
 	Started  time.Time `json:"started"`
 	From     string    `json:"from"`
 	To       string    `json:"to"`
+	Third    string    `json:"third,omitempty"`
 	Duration int64     `json:"duration_ms"`
 	Packets  [2]int    `json:"packets"`
 	Dropped  uint64    `json:"dropped"`
@@ -79,7 +80,10 @@ func (s *recordStore) receive(w http.ResponseWriter, req *http.Request) {
 	if wsjson.Read(ctx, conn, &start) != nil || !number.MatchString(start.From) || !number.MatchString(start.To) || start.Started.IsZero() {
 		return
 	}
-	r := &Info{ID: fmt.Sprintf("%d-%s", time.Now().UnixMilli(), rand.Text()), Started: start.Started, From: start.From, To: start.To}
+	if start.Third != "" && !number.MatchString(start.Third) {
+		return
+	}
+	r := &Info{ID: fmt.Sprintf("%d-%s", time.Now().UnixMilli(), rand.Text()), Started: start.Started, From: start.From, To: start.To, Third: start.Third}
 	if err = s.write(ctx, conn, r); err != nil {
 		log.Printf("recording %s: %v", r.ID, err)
 		return

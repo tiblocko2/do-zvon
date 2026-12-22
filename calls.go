@@ -15,16 +15,20 @@ import (
 // One switch per branch. Only registered UDP peers are supported.
 // Never use a peer-supplied Contact or Route as a network destination.
 type callSwitch struct {
-	c           *control
-	client      *sipgo.Client
-	contact     sip.ContactHeader
-	media       *mediaPool
-	ringTimeout time.Duration
-	mu          sync.Mutex
-	busy        map[string]bool
-	dialogs     map[string]*leg
+	c               *control
+	client          *sipgo.Client
+	contact         sip.ContactHeader
+	media           *mediaPool
+	ringTimeout     time.Duration
+	parkTimeout     time.Duration
+	mu              sync.Mutex
+	busy            map[string]*conversation
+	ringing, parked map[string]*conversation
+	dialogs         map[string]*leg
 }
 type leg struct {
+	number string
+	media  *mediaPeer
 	source string
 	target sip.Uri
 	local  sip.FromHeader
@@ -46,9 +50,14 @@ func installCalls(ua *sipgo.UserAgent, srv *sipgo.Server, c *control, listen, ad
 	}
 	s := &callSwitch{
 		c: c, client: client, media: media, ringTimeout: ringTimeout,
-		contact: sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: "pbx", Host: host, Port: port}},
-		busy:    make(map[string]bool), dialogs: make(map[string]*leg),
+		contact:     sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: "pbx", Host: host, Port: port}},
+		parkTimeout: time.Minute,
+		busy:        make(map[string]*conversation),
+		ringing:     make(map[string]*conversation),
+		parked:      make(map[string]*conversation),
+		dialogs:     make(map[string]*leg),
 	}
+	c.switchboard = s
 	srv.OnInvite(s.invite)
 	srv.OnAck(s.inDialog)
 	srv.OnBye(s.inDialog)
@@ -126,7 +135,7 @@ func (s *callSwitch) invite(r *sip.Request, tx sip.ServerTransaction) {
 		return
 	}
 	peer, fail, trace := s.c.route(r, time.Now())
-	defer trace.finish()
+	defer func() { trace.finish() }()
 	if fail != nil {
 		trace.response(fail.StatusCode)
 		if fail.StatusCode != 401 {
@@ -143,85 +152,113 @@ func (s *callSwitch) invite(r *sip.Request, tx sip.ServerTransaction) {
 		s.reply(req, tx, code, reason)
 	}
 	s.mu.Lock()
-	if s.busy[a] || s.busy[b] {
+	if s.busy[a] != nil || s.busy[b] != nil {
 		s.mu.Unlock()
 		reject(r, 486, "Busy Here")
 		return
 	}
-	s.busy[a], s.busy[b] = true, true
+	room := &conversation{s: s, domain: r.Recipient.Host, commands: make(chan operation), done: make(chan struct{})}
+	s.busy[a], s.busy[b] = room, room
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); delete(s.busy, a); delete(s.busy, b); s.mu.Unlock() }()
+	defer room.cleanup()
 	offer, ok := parseAudio(r.Body())
 	if !ok {
 		reject(r, 488, "Not Acceptable Here")
 		return
 	}
-	bridge, err := s.media.reserve(offer)
-	if err != nil {
-		log.Printf("RTP allocation: %v", err)
-		reject(r, 503, "Service Unavailable")
-		return
-	}
-	defer bridge.close()
 	s.reply(r, tx, 100, "Trying")
 	in := r.Clone()
 	in.To().Params.Add("tag", rand.Text())
-	out := sip.NewRequest(sip.INVITE, peer.contact.Address)
-	out.SetDestination(peer.source)
-	out.SetTransport("UDP")
-	from := &sip.FromHeader{Address: sip.Uri{Scheme: "sip", User: a, Host: r.Recipient.Host}}
-	from.Params.Add("tag", rand.Text())
-	out.AppendHeader(from)
-	out.AppendHeader(&sip.ToHeader{Address: sip.Uri{Scheme: "sip", User: b, Host: r.Recipient.Host}})
-	out.AppendHeader(sip.HeaderClone(&s.contact))
-	out.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
-	out.SetBody(bridge.outboundSDP())
-	down, err := s.client.TransactionRequest(ctx, out)
-	if err != nil {
-		reject(in, 502, "Bad Gateway")
-		return
-	}
-
-	var provisional, ringing bool
+dial:
 	for {
-		select {
-		case <-ctx.Done():
-			if ctx.Err() == context.DeadlineExceeded {
-				reject(in, 408, "Request Timeout")
-			} else {
-				trace.end(487, "cancel")
-			}
-			go s.cancelPending(out, down, provisional, peer.source)
+		bridge, err := s.media.reserve(offer)
+		if err != nil {
+			log.Printf("RTP allocation: %v", err)
+			reject(r, 503, "Service Unavailable")
+			return
+		}
+		room.bridge = bridge
+		out := room.invite(a, b, peer, bridge.outboundSDP())
+		down, err := s.client.TransactionRequest(ctx, out)
+		if err != nil {
+			reject(in, 502, "Bad Gateway")
+			return
+		}
 
-			return
-		case <-down.Done():
-			reject(in, 408, "Request Timeout")
-			return
-		case res := <-down.Responses():
-			if res.Source() != peer.source {
-				continue
-			}
-			if res.IsProvisional() {
-				provisional = true
-				if res.StatusCode == 180 || res.StatusCode == 183 {
-					if !ringing {
-						trace.emit("ringing", "")
-						ringing = true
+		var provisional, ringing bool
+		for {
+			select {
+			case op := <-room.commands:
+				if op.kind != "pickup" || !ringing || op.target != b || b != r.Recipient.User {
+					op.reply <- 481
+					continue
+				}
+				next, code := room.reserve(op.number, op.source)
+				op.reply <- code
+				if code != 0 {
+					continue
+				}
+				go s.cancelPending(out, down, provisional, peer.source)
+				s.mu.Lock()
+				delete(s.ringing, b)
+				delete(s.busy, b)
+				s.mu.Unlock()
+				trace.emit("pickup", "")
+				trace.response(487)
+				trace.finish()
+				trace = trace.next(a, op.number)
+				bridge.close()
+				room.bridge = nil
+				peer, b = next, op.number
+				continue dial
+			case <-ctx.Done():
+				if ctx.Err() == context.DeadlineExceeded {
+					reject(in, 408, "Request Timeout")
+				} else {
+					trace.end(487, "cancel")
+				}
+				go s.cancelPending(out, down, provisional, peer.source)
+
+				return
+			case <-down.Done():
+				reject(in, 408, "Request Timeout")
+				return
+			case res := <-down.Responses():
+				if res.Source() != peer.source {
+					continue
+				}
+				if res.IsProvisional() {
+					provisional = true
+					if res.StatusCode == 180 || res.StatusCode == 183 {
+						if !ringing {
+							trace.emit("ringing", "")
+							ringing = true
+							if b == r.Recipient.User && s.c.pickup[b] {
+								s.mu.Lock()
+								s.ringing[b] = room
+								s.mu.Unlock()
+							}
+						}
+						s.reply(in, tx, 180, "Ringing")
 					}
-					s.reply(in, tx, 180, "Ringing")
+					continue
 				}
-				continue
-			}
-			if !res.IsSuccess() {
-				code, reason := res.StatusCode, res.Reason
-				if code < 400 || code > 699 || code == 401 || code == 407 {
-					code, reason = 502, "Bad Gateway"
+				if !res.IsSuccess() {
+					code, reason := res.StatusCode, res.Reason
+					if code < 400 || code > 699 || code == 401 || code == 407 {
+						code, reason = 502, "Bad Gateway"
+					}
+					reject(in, code, reason)
+					return
 				}
-				reject(in, code, reason)
+				s.mu.Lock()
+				delete(s.ringing, b)
+				s.mu.Unlock()
+				room.trace = trace
+				s.connect(ctx, in, tx, out, down, res, peer.source, bridge, trace, room)
+				trace = room.trace
 				return
 			}
-			s.connect(ctx, in, tx, out, down, res, peer.source, bridge, trace)
-			return
 		}
 	}
 }
@@ -322,7 +359,7 @@ func (l *leg) key() string {
 	return sip.DialogIDMake(l.id.Value(), local, remote)
 }
 
-func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.ServerTransaction, out *sip.Request, down sip.ClientTransaction, res *sip.Response, source string, bridge *mediaBridge, trace *callTrace) {
+func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.ServerTransaction, out *sip.Request, down sip.ClientTransaction, res *sip.Response, source string, bridge *mediaBridge, trace *callTrace, room *conversation) {
 	b := outboundLeg(out, res, source)
 	if b == nil {
 		s.reply(in, tx, 502, "Invalid Dialog")
@@ -331,13 +368,14 @@ func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.Server
 	a := &leg{source: in.Source(), target: in.Contact().Address, id: *in.CallID(), seq: in.CSeq().SeqNo,
 		local:  sip.FromHeader{Address: in.To().Address, Params: in.To().Params},
 		remote: sip.ToHeader{Address: in.From().Address, Params: in.From().Params},
-		ack:    make(chan struct{}, 1), hangup: make(chan *leg, 2)}
+		ack:    make(chan struct{}, 1), hangup: make(chan *leg, 8)}
+	a.number, b.number = in.From().Address.User, out.To().Address.User
 	b.hangup = a.hangup
 	ka, kb := a.key(), b.key()
 	s.mu.Lock()
 	s.dialogs[ka], s.dialogs[kb] = a, b
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); delete(s.dialogs, ka); delete(s.dialogs, kb); s.mu.Unlock() }()
+	room.left, room.right = a, b
 	if err := s.acknowledge(down, b); err != nil {
 		s.reply(in, tx, 502, "Bad Gateway")
 		return
@@ -357,7 +395,7 @@ func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.Server
 	if ok && isSDP(res.GetHeader("Content-Type")) {
 		bridge.store = s.c.records
 		bridge.trace = trace
-		bridge.from, bridge.to = in.From().Address.User, in.Recipient.User
+		bridge.from, bridge.to = a.number, b.number
 		body = bridge.connect(audioAnswer, in.Source(), source)
 	}
 	if body == nil {
@@ -388,20 +426,8 @@ func (s *callSwitch) connect(ctx context.Context, in *sip.Request, tx sip.Server
 		case <-a.ack:
 			retry.Stop()
 			limit.Reset(4 * time.Hour)
-			select {
-			case l := <-a.hangup:
-				if l == a {
-					trace.end(200, "caller")
-					go s.send(b.request(sip.BYE))
-				} else {
-					trace.end(200, "callee")
-					go s.send(a.request(sip.BYE))
-				}
-			case <-limit.C:
-				trace.end(200, "limit")
-				go s.send(a.request(sip.BYE))
-				go s.send(b.request(sip.BYE))
-			}
+			a.media, b.media = bridge.pair[0], bridge.pair[1]
+			room.run(limit.C)
 			return
 		case <-limit.C:
 			trace.end(408, "no_ack")

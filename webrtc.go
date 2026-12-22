@@ -204,6 +204,10 @@ func (m *rtcMedia) connect(port uint16) {
 	m.remote.Store(&dst)
 	go func() {
 		var buf [2048]byte
+		// WebRTC uses one SSRC for the outgoing track. Keep its clock
+		// continuous across changes of SIP peers, music and mixer output.
+		var seq uint16
+		var stamp uint32
 		for {
 			n, src, err := m.socket.ReadFromUDPAddrPort(buf[:])
 			if err != nil {
@@ -214,6 +218,9 @@ func (m *rtcMedia) connect(port uint16) {
 				if c := m.fallback; c != nil {
 					c.phone.send(phoneMessage{Type: "samples", ID: c.id, Samples: g711.DecodeUlaw(p.Payload)})
 				} else {
+					p.SequenceNumber, p.Timestamp = seq, stamp
+					seq++
+					stamp += uint32(len(p.Payload))
 					_ = m.local.WriteRTP(&p)
 				}
 			}

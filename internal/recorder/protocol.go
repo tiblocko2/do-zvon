@@ -8,6 +8,7 @@ import "time"
 type Start struct {
 	From    string    `json:"from"`
 	To      string    `json:"to"`
+	Third   string    `json:"third,omitempty"`
 	Started time.Time `json:"started"`
 }
 type End struct {

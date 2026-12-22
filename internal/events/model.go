@@ -9,10 +9,12 @@ import (
 )
 
 type Call struct {
-	ID      string    `json:"call_id"`
-	From    string    `json:"from"`
-	To      string    `json:"to"`
-	Started time.Time `json:"started"`
+	LinkedID string    `json:"linked_id,omitempty"`
+	Third    string    `json:"third,omitempty"`
+	ID       string    `json:"call_id"`
+	From     string    `json:"from"`
+	To       string    `json:"to"`
+	Started  time.Time `json:"started"`
 }
 
 type Change struct {
@@ -35,6 +37,7 @@ type Record struct {
 	Ended       time.Time `json:"ended,omitzero"`
 	Duration    int64     `json:"duration_ms"`
 	Talk        int64     `json:"talk_ms"`
+	Held        int64     `json:"held_ms"`
 	Result      string    `json:"result"`
 	Direction   string    `json:"direction"`
 	Missed      bool      `json:"missed"`
@@ -49,6 +52,9 @@ var (
 )
 
 func (e Event) Valid() bool {
+	if e.LinkedID != "" && !identifier.MatchString(e.LinkedID) || e.Third != "" && !number.MatchString(e.Third) {
+		return false
+	}
 	if !identifier.MatchString(e.ID) || !identifier.MatchString(e.EventID) || !number.MatchString(e.From) || !number.MatchString(e.To) ||
 		e.Started.Year() < 2000 || e.Started.Year() > 2200 || e.At.Before(e.Started) || e.At.Sub(e.Started) > 24*time.Hour {
 		return false
@@ -58,10 +64,10 @@ func (e Event) Valid() bool {
 	}
 	switch e.Kind {
 	case "ended":
-		return e.Code >= 200 && e.Code <= 699 && slices.Contains([]string{"caller", "callee", "limit", "no_ack", "error", "cancel", "response"}, e.Reason)
+		return e.Code >= 200 && e.Code <= 699 && slices.Contains([]string{"caller", "callee", "limit", "no_ack", "error", "cancel", "response", "switch"}, e.Reason)
 	case "saved":
 		return e.RecordingID != "" && e.Code == 0 && e.Reason == ""
-	case "started", "ringing", "answered", "recording", "recording_failed":
+	case "started", "ringing", "answered", "recording", "recording_failed", "hold", "resume", "park", "pickup", "blind", "consult", "transfer", "conference", "retrieve", "recall":
 		return e.Code == 0 && e.Reason == ""
 	}
 	return false
@@ -92,8 +98,19 @@ func (r *Record) add(change Change) {
 	r.Events = append(r.Events, change)
 	slices.SortStableFunc(r.Events, func(a, b Change) int { return a.At.Compare(b.At) })
 	r.Recording = "off"
+	var held time.Time
+	var paused time.Duration
+	r.Held = 0
 	for _, e := range r.Events {
+		if !held.IsZero() && (e.Kind == "resume" || e.Kind == "ended") {
+			paused += e.At.Sub(held)
+			held = time.Time{}
+		}
 		switch e.Kind {
+		case "hold", "park":
+			if held.IsZero() && !r.Answered.IsZero() {
+				held = e.At
+			}
 		case "answered":
 			r.Answered = e.At
 		case "ended":
@@ -111,7 +128,8 @@ func (r *Record) add(change Change) {
 	}
 	if !r.Answered.IsZero() && !r.Ended.IsZero() {
 		r.Result = "answered"
-		r.Talk = max(0, r.Ended.Sub(r.Answered).Milliseconds())
+		r.Held = paused.Milliseconds()
+		r.Talk = max(0, (r.Ended.Sub(r.Answered) - paused).Milliseconds())
 	}
 	r.Missed = r.Result == "no_answer" || r.Result == "cancelled" || r.Result == "unavailable"
 }

@@ -70,7 +70,7 @@ func appendBatch(db *bolt.DB, batch []Event) error {
 				if err := json.Unmarshal(data, &row); err != nil {
 					return err
 				}
-				if row.From != e.From || row.To != e.To || len(row.Events) >= 32 {
+				if row.From != e.From || row.To != e.To || row.Third != e.Third || row.LinkedID != e.LinkedID {
 					return invalidEvent
 				}
 			}
@@ -117,10 +117,10 @@ func (q Filter) Matches(r *Record) bool {
 	if r.Ended.IsZero() || r.Started.Before(q.Since) || (!q.Until.IsZero() && !r.Started.Before(q.Until)) {
 		return false
 	}
-	if q.Own != "" && r.From != q.Own && r.To != q.Own {
+	if q.Own != "" && r.From != q.Own && r.To != q.Own && r.Third != q.Own {
 		return false
 	}
-	if q.Number != "" && r.From != q.Number && r.To != q.Number {
+	if q.Number != "" && r.From != q.Number && r.To != q.Number && r.Third != q.Number {
 		return false
 	}
 	perspective := q.Own
@@ -130,7 +130,7 @@ func (q Filter) Matches(r *Record) bool {
 	r.Direction = "internal"
 	if perspective == r.From {
 		r.Direction = "outgoing"
-	} else if perspective == r.To {
+	} else if perspective == r.To || perspective != "" && perspective == r.Third {
 		r.Direction = "incoming"
 	}
 	if q.Direction != "" && q.Direction != "internal" && q.Direction != r.Direction {

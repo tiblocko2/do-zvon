@@ -59,6 +59,13 @@ type mediaBridge struct {
 	from, to       string
 	record         *recording
 	trace          *callTrace
+	mu             sync.Mutex
+	pair           [2]*mediaPeer
+	held, third    *mediaPeer
+	peers          map[*mediaPeer]bool
+	codec          byte
+	stop           chan struct{}
+	started        bool
 }
 
 func (p *mediaPool) reserve(offer audio) (*mediaBridge, error) {
@@ -77,6 +84,12 @@ func (p *mediaPool) reserve(offer audio) (*mediaBridge, error) {
 }
 
 func (b *mediaBridge) close() {
+	if b.stop != nil {
+		close(b.stop)
+	}
+	for p := range b.peers {
+		p.conn.Close()
+	}
 	b.caller.Close()
 	b.callee.Close()
 	b.wg.Wait()
@@ -113,18 +126,25 @@ func (b *mediaBridge) connect(answer audio, caller, callee string) []byte {
 	}
 	left := &mediaPeer{conn: b.caller, ip: a.Addr().Unmap(), sdp: b.offer.endpoint}
 	right := &mediaPeer{conn: b.callee, ip: c.Addr().Unmap(), sdp: answer.endpoint}
-	b.record = b.store.startTracked(b.from, b.to, b.trace)
-	b.wg.Go(func() { left.forward(right, allowed, b.record, 0) })
-	b.wg.Go(func() { right.forward(left, allowed, b.record, 1) })
+	b.pair = [2]*mediaPeer{left, right}
+	b.peers = map[*mediaPeer]bool{left: true, right: true}
+	b.stop = make(chan struct{})
+	if answer.formats[0] == "8" {
+		b.codec = 8
+	}
+	b.record = b.store.startTracked(b.from, b.to, "", b.trace)
+	b.wg.Go(func() { left.forward(b, allowed) })
+	b.wg.Go(func() { right.forward(b, allowed) })
 	return answer.describe(b.ip, localPort(b.caller))
 }
 
 type mediaPeer struct {
-	conn   *net.UDPConn
-	ip     netip.Addr
-	sdp    netip.AddrPort
-	mu     sync.Mutex
-	remote netip.AddrPort
+	conn    *net.UDPConn
+	ip      netip.Addr
+	sdp     netip.AddrPort
+	mu      sync.Mutex
+	remote  netip.AddrPort
+	samples []int16 // guarded by bridge.mu, only used in a conference
 }
 
 // Symmetric RTP. Never dial an address supplied in SDP. Behind NAT the
@@ -141,7 +161,7 @@ func (p *mediaPeer) accept(src netip.AddrPort) bool {
 	return src == p.remote
 }
 
-func (p *mediaPeer) forward(other *mediaPeer, allowed [128]bool, record *recording, channel int) {
+func (p *mediaPeer) forward(b *mediaBridge, allowed [128]bool) {
 	var buf [2049]byte
 	var packet rtp.Packet
 	for {
@@ -156,14 +176,15 @@ func (p *mediaPeer) forward(other *mediaPeer, allowed [128]bool, record *recordi
 			!allowed[packet.PayloadType] || len(packet.Payload) == 0 || !p.accept(src) {
 			continue
 		}
-		other.mu.Lock()
-		dst := other.remote
-		other.mu.Unlock()
-		if dst.IsValid() {
-			_, _ = other.conn.WriteToUDPAddrPort(buf[:n], dst)
-		}
-		if record != nil {
-			record.push(channel, buf[:n])
-		}
+		b.route(p, &packet, buf[:n])
+	}
+}
+
+func (p *mediaPeer) send(data []byte) {
+	p.mu.Lock()
+	dst := p.remote
+	p.mu.Unlock()
+	if dst.IsValid() {
+		_, _ = p.conn.WriteToUDPAddrPort(data, dst)
 	}
 }

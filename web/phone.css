@@ -33,6 +33,18 @@ label { margin-top: 18px; }
 #hangup:hover { background: #ffada7; }
 #notice:not(:empty) { color: var(--secondary); margin-top: 14px; text-align: center; }
 #notice.error { color: var(--error); }
+.actions { display: flex; gap: 8px; }
+.actions button { flex: 1; padding: 8px; font-size: 14px; }
+#claim { margin-top: 16px; }
+#claim summary { cursor: pointer; color: var(--mint); }
+#claim p, #claim .actions, #call-state { margin-top: 10px; }
+#call-state { color: var(--mint); }
+#call-tools label { text-align: left; }
+#call-tools input { text-align: center; font-size: 19px; }
+#call:has(#call-tools:not([hidden])) { margin-top: 16px; }
+#call:has(#call-tools:not([hidden])) .portrait { display: none; }
+#call:has(#call-tools:not([hidden])) #source { margin-bottom: 4px; }
+#call-tools button { margin-top: 8px; min-height: 42px; }
 @media (max-width: 450px) {
   body { padding: 0; background: var(--panel); }
   main.panel { border: none; padding: 18px; }

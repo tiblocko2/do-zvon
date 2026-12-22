@@ -150,6 +150,27 @@ func checkWebPhone(t *testing.T, c *control, addr string, pool *mediaPool, a, b 
 	if !bytes.Equal(read(replacement, "samples").Samples, g711.DecodeUlaw(left[12:])) {
 		t.Fatal("missing SIP to WebSocket audio")
 	}
+	drain(a)
+	control := func(action, want string) {
+		t.Helper()
+		write(phoneMessage{Type: "control", State: action})
+		for {
+			var msg phoneMessage
+			if err := wsjson.Read(ctx, replacement, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.Type == "samples" {
+				continue
+			}
+			if msg.Type != "state" || msg.State != want || msg.ID != id {
+				t.Fatalf("%s: unexpected response %+v", action, msg)
+			}
+			break
+		}
+	}
+	control("hold", "hold")
+	music(t, a)
+	control("resume", "talk")
 	a.follow(inv, ok, sip.BYE, true)
 	a.read("SIP/2.0 200")
 	checkRecording(t, c, true)

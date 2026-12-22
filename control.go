@@ -17,23 +17,26 @@ import (
 var assets embed.FS
 
 type control struct {
-	mu         sync.RWMutex
-	allocation *allocation
-	records    *recordClient
-	events     *eventClient
-	gateway    *gateway
-	CompanyID  string            `json:"company_id,omitempty"`
-	BranchID   string            `json:"branch_id,omitempty"`
-	Domain     string            `json:"domain"`
-	Realm      string            `json:"realm,omitempty"`
-	Accounts   map[string]string `json:"accounts,omitempty"`
-	Access     accessConfig      `json:"access,omitzero"`
-	sessions   map[string]portalSession
-	live       map[string]binding
-	challenges map[string]challenge
-	path       string
-	requests   atomic.Uint64
-	rejected   atomic.Uint64
+	mu          sync.RWMutex
+	allocation  *allocation
+	records     *recordClient
+	events      *eventClient
+	gateway     *gateway
+	switchboard *callSwitch
+	phones      sync.Map // gateway SIP source -> authenticated webPhone
+	pickup      map[string]bool
+	CompanyID   string            `json:"company_id,omitempty"`
+	BranchID    string            `json:"branch_id,omitempty"`
+	Domain      string            `json:"domain"`
+	Realm       string            `json:"realm,omitempty"`
+	Accounts    map[string]string `json:"accounts,omitempty"`
+	Access      accessConfig      `json:"access,omitzero"`
+	sessions    map[string]portalSession
+	live        map[string]binding
+	challenges  map[string]challenge
+	path        string
+	requests    atomic.Uint64
+	rejected    atomic.Uint64
 }
 
 var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)

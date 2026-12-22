@@ -45,6 +45,14 @@
           Позвонить
         </button>
         <label class="test"><input id="tone" type="checkbox"> Тестовый тон вместо микрофона</label>
+        <details id="claim">
+          <summary>Парковка и перехват</summary>
+          <p id="claim-note"></p>
+          <div class="actions">
+            <button type="button" class="secondary" id="retrieve">Снять с парковки</button>
+            <button type="button" class="secondary" id="pickup">Перехватить</button>
+          </div>
+        </details>
       </form>
       <section id="call" hidden>
         <div class="portrait"><img src="/signal.svg" width="52" height="52" alt=""></div>
@@ -54,6 +62,26 @@
         <button id="answer" hidden>Ответить</button>
         <button id="mute" class="secondary" hidden>Выключить микрофон</button>
         <button id="sound" class="secondary" hidden>Включить звук</button>
+        <section id="call-tools" hidden>
+          <p id="call-state" role="status"></p>
+          <div class="actions">
+            <button id="hold" class="secondary">Удержать</button>
+            <button id="park" class="secondary">Припарковать</button>
+          </div>
+          <div id="transfer">
+            <label for="destination">Номер коллеги</label>
+            <input id="destination" type="tel" inputmode="numeric" maxlength="12" pattern="[0-9]{2,12}" placeholder="Например, 103" autocomplete="off">
+            <div class="actions">
+              <button id="consult">Спросить коллегу</button>
+              <button id="blind" class="secondary">Перевести сразу</button>
+            </div>
+          </div>
+          <div class="actions">
+            <button id="complete">Перевести</button>
+            <button id="conference">Объединить</button>
+          </div>
+          <button id="resume" class="secondary">Вернуться к абоненту</button>
+        </section>
         <button id="hangup">Завершить</button>
       </section>
     </section>
