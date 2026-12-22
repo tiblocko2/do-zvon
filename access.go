@@ -21,6 +21,7 @@ const (
 	changePassword = "accounts.password"
 	deleteNumber   = "accounts.delete"
 	settings       = "settings.manage"
+	viewHistory    = "history.view"
 	recordings     = "recordings.view"
 	listen         = "recordings.play"
 	download       = "recordings.download"
@@ -36,7 +37,7 @@ func (p policy) allows(right string) bool {
 	return slices.Contains(p.Rights, right)
 }
 
-var fullAccess = policy{[]string{overview, numbers, createNumber, changePassword, deleteNumber, settings, recordings, listen, download, manageAccess}, "branch"}
+var fullAccess = policy{[]string{overview, numbers, createNumber, changePassword, deleteNumber, settings, recordings, listen, download, manageAccess, viewHistory}, "branch"}
 
 func (p policy) valid() bool {
 	if p.Rights == nil || (p.Scope != "branch" && p.Scope != "own") {
@@ -57,7 +58,19 @@ func (p policy) valid() bool {
 	}
 	// A user administrator can reset anyone else's password. Never delegate
 	// that power to an otherwise restricted account.
-	return !seen[manageAccess] || (p.Scope == "branch" && len(seen) == len(fullAccess.Rights))
+	// Existing owners retain their previous rights without gaining history
+	// on an unrelated password change or when a custom template is reused.
+	if seen[manageAccess] {
+		if p.Scope != "branch" {
+			return false
+		}
+		for _, right := range fullAccess.Rights {
+			if right != viewHistory && !seen[right] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type roleTemplate struct {
@@ -69,13 +82,13 @@ type roleTemplate struct {
 var standardTemplates = []roleTemplate{
 	{Name: "Владелец компании", policy: fullAccess},
 	{Name: "Администратор АТС", policy: policy{[]string{overview, numbers, createNumber, changePassword, deleteNumber, settings}, "own"}},
-	{Name: "Руководитель филиала", policy: policy{[]string{overview, numbers, recordings, listen}, "branch"}},
-	{Name: "Руководитель отдела", policy: policy{[]string{recordings, listen}, "own"}},
-	{Name: "Супервизор", policy: policy{[]string{numbers, recordings, listen}, "own"}},
-	{Name: "Контроль качества", policy: policy{[]string{recordings, listen}, "branch"}},
-	{Name: "Оператор", policy: policy{[]string{recordings, listen}, "own"}},
-	{Name: "Сотрудник", policy: policy{[]string{recordings}, "own"}},
-	{Name: "Аналитик", policy: policy{[]string{overview, recordings}, "branch"}},
+	{Name: "Руководитель филиала", policy: policy{[]string{overview, numbers, viewHistory, recordings, listen}, "branch"}},
+	{Name: "Руководитель отдела", policy: policy{[]string{viewHistory, recordings, listen}, "own"}},
+	{Name: "Супервизор", policy: policy{[]string{numbers, viewHistory, recordings, listen}, "own"}},
+	{Name: "Контроль качества", policy: policy{[]string{viewHistory, recordings, listen}, "branch"}},
+	{Name: "Оператор", policy: policy{[]string{viewHistory, recordings, listen}, "own"}},
+	{Name: "Сотрудник", policy: policy{[]string{viewHistory, recordings}, "own"}},
+	{Name: "Аналитик", policy: policy{[]string{overview, viewHistory, recordings}, "branch"}},
 	{Name: "Техническая поддержка", policy: policy{[]string{overview, numbers}, "own"}},
 }
 

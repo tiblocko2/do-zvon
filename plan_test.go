@@ -156,7 +156,7 @@ func TestAccountAllocation(t *testing.T) {
 
 func TestModuleAccess(t *testing.T) {
 	c := &control{Domain: "office.test", allocation: &allocation{Register: true}}
-	if _, fail := c.route(sip.NewRequest(sip.INVITE, sip.Uri{}), time.Now()); fail == nil || fail.StatusCode != 403 {
+	if _, fail, _ := c.route(sip.NewRequest(sip.INVITE, sip.Uri{}), time.Now()); fail == nil || fail.StatusCode != 403 {
 		t.Fatal("calls must be blocked")
 	}
 	c.allocation.Register = false

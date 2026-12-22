@@ -126,7 +126,7 @@ func (p *phone) follow(inv *sip.Request, res *sip.Response, method sip.RequestMe
 }
 
 func TestInternalCalls(t *testing.T) {
-	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer", "recorder-offline", "web-phone"} {
+	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer", "recorder-offline", "logger-offline", "web-phone"} {
 		t.Run(scenario, func(t *testing.T) {
 			ua, err := sipgo.NewUA()
 			if err != nil {
@@ -145,6 +145,7 @@ func TestInternalCalls(t *testing.T) {
 			addr := socket.LocalAddr().String()
 			c := &control{Domain: "branch.test", path: filepath.Join(t.TempDir(), "pbx.json")}
 			c.records = testRecorder(t)
+			loggerOffline := withEvents(t, c)
 			ringTimeout := 30 * time.Second
 			if scenario == "timeout" {
 				ringTimeout = 350 * time.Millisecond
@@ -170,6 +171,14 @@ func TestInternalCalls(t *testing.T) {
 			}
 			a, b := create("101"), create("102")
 			switch scenario {
+			case "logger-offline":
+				loggerOffline.Store(true)
+				exercise(t, a, b, "caller-bye")
+				waitUntil(t, func() bool { return !c.events.online.Load() && c.events.pending.Load() >= 4 })
+				portalTest{t, c.handler("root", "")}.call("root", "GET", "history", "", 502)
+				loggerOffline.Store(false)
+				checkCallHistory(t, c, scenario)
+				return
 			case "recorder-offline":
 				offline := httptest.NewServer(nil)
 				offline.Close()
@@ -179,12 +188,15 @@ func TestInternalCalls(t *testing.T) {
 				if c.records.errors() != 1 || c.records.lastError() == nil || c.records.lastError().From != a.number {
 					t.Fatal("missing Recorder failure")
 				}
+				checkCallHistory(t, c, scenario)
 				return
 			case "web-phone":
 				checkWebPhone(t, c, addr, pool, a, b)
+				checkCallHistory(t, c, scenario)
 				return
 			}
 			exercise(t, a, b, scenario)
+			checkCallHistory(t, c, scenario)
 			if scenario == "caller-bye" || scenario == "callee-bye" {
 				checkRecording(t, c, scenario == "callee-bye")
 			} else if scenario != "forged-bye" {

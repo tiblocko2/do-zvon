@@ -58,6 +58,7 @@ type mediaBridge struct {
 	store          *recordClient
 	from, to       string
 	record         *recording
+	trace          *callTrace
 }
 
 func (p *mediaPool) reserve(offer audio) (*mediaBridge, error) {
@@ -112,7 +113,7 @@ func (b *mediaBridge) connect(answer audio, caller, callee string) []byte {
 	}
 	left := &mediaPeer{conn: b.caller, ip: a.Addr().Unmap(), sdp: b.offer.endpoint}
 	right := &mediaPeer{conn: b.callee, ip: c.Addr().Unmap(), sdp: answer.endpoint}
-	b.record = b.store.start(b.from, b.to)
+	b.record = b.store.startTracked(b.from, b.to, b.trace)
 	b.wg.Go(func() { left.forward(right, allowed, b.record, 0) })
 	b.wg.Go(func() { right.forward(left, allowed, b.record, 1) })
 	return answer.describe(b.ip, localPort(b.caller))

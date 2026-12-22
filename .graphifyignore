@@ -7,3 +7,4 @@ company.local.json
 graphify-out/
 recordings/
 *.wav
+*.db

@@ -3,7 +3,8 @@ const groups = [
     ['accounts.view', 'Номера и регистрации'], ['accounts.create', 'Создание номеров'],
     ['accounts.password', 'Смена SIP-паролей'], ['accounts.delete', 'Удаление номеров']
   ]],
-  ['Записи', [
+  ['История и записи', [
+    ['history.view', 'История и события звонков'],
     ['recordings.view', 'Список разговоров'], ['recordings.play', 'Прослушивание'],
     ['recordings.download', 'Скачивание WAV']
   ]],
@@ -75,8 +76,8 @@ function renderDirectory(data, accounts) {
 
 function updateRights(key) {
   const owner = checks.get('users.manage');
-  if (key && key !== 'users.manage') owner.checked = false;
-  if (owner.checked) {
+  if (key && key !== 'users.manage' && key !== 'history.view') owner.checked = false;
+  if (owner.checked && key === 'users.manage') {
     for (const input of checks.values()) input.checked = true;
     el('scope').value = 'branch';
   }
@@ -92,10 +93,10 @@ function updateRights(key) {
     }
   }
   const own = el('scope').value === 'own';
-  el('scope').disabled = !checks.get('recordings.view').checked;
-  el('scope-note').textContent = el('scope').disabled ? '' : !own ? 'Доступ распространяется на записи всего филиала.'
-    : el('linked-number').value ? 'Личные записи доступны с момента привязки номера.'
-    : 'Пока номер не выбран, список личных записей будет пустым.';
+  el('scope').disabled = owner.checked || (!checks.get('recordings.view').checked && !checks.get('history.view').checked);
+  el('scope-note').textContent = el('scope').disabled ? '' : !own ? 'Выбранные права действуют для звонков всего филиала.'
+    : el('linked-number').value ? 'Доступны звонки с момента привязки номера.'
+    : 'Пока номер не выбран, история и записи будут пустыми.';
 }
 
 function selectedTemplate() {

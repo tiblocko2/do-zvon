@@ -3,6 +3,8 @@
 !go.mod
 !go.sum
 !internal/recorder/*.go
+!internal/events/*.go
+!cmd/eventlogger/*.go
 !cmd/recorder/*.go
 !web/
 !web/**

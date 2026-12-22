@@ -36,6 +36,8 @@ func main() {
 	webAddress := flag.String("http", "127.0.0.1:8080", "web control address")
 	configPath := flag.String("config", "pbx-config.json", "persistent configuration path")
 	recordURL := flag.String("recorder", os.Getenv("DO_ZVON_RECORDER_URL"), "branch Recorder service URL")
+	eventURL := flag.String("event-logger", os.Getenv("DO_ZVON_EVENT_URL"), "branch Event Logger service URL")
+	eventLimit := flag.Int64("outbox-limit", 10000, "maximum pending CEL events")
 	planPath := flag.String("plan", "", "read-only company plan JSON")
 	companyID := flag.String("company-id", "", "company identifier in the plan")
 	branchID := flag.String("branch-id", "", "branch identifier in the plan")
@@ -61,6 +63,18 @@ func main() {
 	}
 	if err := c.bind(allocation); err != nil {
 		log.Fatal(err)
+	}
+	if *eventURL != "" {
+		scope := "standalone"
+		if c.CompanyID != "" {
+			scope = c.CompanyID + "/" + c.BranchID
+		}
+		c.events, err = newEventClient(*eventURL, os.Getenv("DO_ZVON_EVENT_TOKEN"), scope, *configPath+".outbox.db", *eventLimit)
+		if err != nil {
+			log.Printf("Event Logger disabled: %v", err)
+		} else {
+			defer c.events.close()
+		}
 	}
 	if *recordURL != "" {
 		c.records, err = newRecordClient(*recordURL, os.Getenv("DO_ZVON_RECORDER_TOKEN"))

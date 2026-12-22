@@ -7,3 +7,5 @@ graphify-out/
 .agents/skills/graphify/
 recordings/
 *.wav
+*.db
+/eventlogger

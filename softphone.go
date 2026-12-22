@@ -423,7 +423,7 @@ func (p *webPhone) invite(req *sip.Request, tx sip.ServerTransaction) {
 	select {
 	case <-call.ctx.Done():
 		if d.Context().Err() == nil {
-			_ = d.Respond(486, "Busy Here", nil)
+			_ = d.Respond(603, "Decline", nil)
 		}
 		return
 	case sdp := <-call.answer:

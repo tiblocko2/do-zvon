@@ -1,0 +1,117 @@
+// Package events defines the branch PBX / Event Logger protocol.
+package events
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"time"
+)
+
+type Call struct {
+	ID      string    `json:"call_id"`
+	From    string    `json:"from"`
+	To      string    `json:"to"`
+	Started time.Time `json:"started"`
+}
+
+type Change struct {
+	EventID     string    `json:"event_id"`
+	At          time.Time `json:"at"`
+	Kind        string    `json:"kind"`
+	Code        int       `json:"code,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	RecordingID string    `json:"recording_id,omitempty"`
+}
+
+type Event struct {
+	Call
+	Change
+}
+
+type Record struct {
+	Call
+	Answered    time.Time `json:"answered,omitzero"`
+	Ended       time.Time `json:"ended,omitzero"`
+	Duration    int64     `json:"duration_ms"`
+	Talk        int64     `json:"talk_ms"`
+	Result      string    `json:"result"`
+	Direction   string    `json:"direction"`
+	Missed      bool      `json:"missed"`
+	Recording   string    `json:"recording"`
+	RecordingID string    `json:"recording_id,omitempty"`
+	Events      []Change  `json:"events"`
+}
+
+var (
+	identifier = regexp.MustCompile(`^[a-zA-Z0-9_-]{8,80}$`)
+	number     = regexp.MustCompile(`^[0-9]{2,12}$`)
+)
+
+func (e Event) Valid() bool {
+	if !identifier.MatchString(e.ID) || !identifier.MatchString(e.EventID) || !number.MatchString(e.From) || !number.MatchString(e.To) ||
+		e.Started.Year() < 2000 || e.Started.Year() > 2200 || e.At.Before(e.Started) || e.At.Sub(e.Started) > 24*time.Hour {
+		return false
+	}
+	if e.RecordingID != "" && (e.Kind != "saved" || !identifier.MatchString(e.RecordingID)) {
+		return false
+	}
+	switch e.Kind {
+	case "ended":
+		return e.Code >= 200 && e.Code <= 699 && slices.Contains([]string{"caller", "callee", "limit", "no_ack", "error", "cancel", "response"}, e.Reason)
+	case "saved":
+		return e.RecordingID != "" && e.Code == 0 && e.Reason == ""
+	case "started", "ringing", "answered", "recording", "recording_failed":
+		return e.Code == 0 && e.Reason == ""
+	}
+	return false
+}
+
+// Fixed width, sortable even when two attempts have the same timestamp.
+func (c Call) key() string { return fmt.Sprintf("%019d.%s", c.Started.UnixNano(), c.ID) }
+
+func outcome(code int) string {
+	switch code {
+	case 486, 600:
+		return "busy"
+	case 603, 403:
+		return "declined"
+	case 487:
+		return "cancelled"
+	case 408:
+		return "no_answer"
+	case 404, 480:
+		return "unavailable"
+	}
+	return "failed"
+}
+
+// Recompute from the small per-call timeline. Recorder acknowledgements can
+// arrive before or after BYE and retries need not arrive in time order.
+func (r *Record) add(change Change) {
+	r.Events = append(r.Events, change)
+	slices.SortStableFunc(r.Events, func(a, b Change) int { return a.At.Compare(b.At) })
+	r.Recording = "off"
+	for _, e := range r.Events {
+		switch e.Kind {
+		case "answered":
+			r.Answered = e.At
+		case "ended":
+			r.Ended = e.At
+			r.Duration = r.Ended.Sub(r.Started).Milliseconds()
+			r.Result = outcome(e.Code)
+		case "recording":
+			r.Recording = "pending"
+		case "saved":
+			r.Recording = "saved"
+			r.RecordingID = e.RecordingID
+		case "recording_failed":
+			r.Recording = "failed"
+		}
+	}
+	if !r.Answered.IsZero() && !r.Ended.IsZero() {
+		r.Result = "answered"
+		r.Talk = max(0, r.Ended.Sub(r.Answered).Milliseconds())
+	}
+	r.Missed = r.Result == "no_answer" || r.Result == "cancelled" || r.Result == "unavailable"
+}

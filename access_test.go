@@ -71,6 +71,7 @@ func TestPortalAccess(t *testing.T) {
 	}
 	p.call("", "POST", "login", `{"login":"anna","password":"wrong"}`, 401)
 	key := p.login()
+	p.call(key, "GET", "history", "", 403)
 	p.call(key, "GET", "session", "", 200)
 	p.call(key, "GET", "accounts", "", 200)
 	p.call(key, "GET", "status", "", 200)

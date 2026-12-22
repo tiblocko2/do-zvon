@@ -1,0 +1,24 @@
+services:
+  branch1:
+    environment:
+      DO_ZVON_EVENT_URL: http://logger1:8091
+      DO_ZVON_EVENT_TOKEN: ${EVENT1_TOKEN:?Set a separate Event Logger key for branch 1}
+  branch2:
+    environment:
+      DO_ZVON_EVENT_URL: http://logger2:8091
+      DO_ZVON_EVENT_TOKEN: ${EVENT2_TOKEN:?Set a separate Event Logger key for branch 2}
+  logger1:
+    build: {context: ., target: eventlogger}
+    command: ["-http", "0.0.0.0:8091", "-db", "/data/events.db", "-scope", "demo/branch1"]
+    environment:
+      DO_ZVON_EVENT_TOKEN: ${EVENT1_TOKEN:?Set a separate Event Logger key for branch 1}
+    volumes: ["logger1-data:/data"]
+  logger2:
+    build: {context: ., target: eventlogger}
+    command: ["-http", "0.0.0.0:8091", "-db", "/data/events.db", "-scope", "demo/branch2"]
+    environment:
+      DO_ZVON_EVENT_TOKEN: ${EVENT2_TOKEN:?Set a separate Event Logger key for branch 2}
+    volumes: ["logger2-data:/data"]
+volumes:
+  logger1-data:
+  logger2-data:

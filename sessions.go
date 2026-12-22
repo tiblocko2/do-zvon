@@ -122,7 +122,7 @@ func (c *control) sessionInfo(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	data := map[string]any{
 		"user": u.portalUser, "domain": c.domain(),
-		"capabilities": map[string]bool{"recording": c.records != nil, "register": c.registrationEnabled()},
+		"capabilities": map[string]bool{"recording": c.records != nil, "register": c.registrationEnabled(), "event_logger": c.events != nil},
 	}
 	if u.allows(numbers) {
 		data["accounts_limit"] = c.accountLimit()

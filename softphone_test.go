@@ -77,7 +77,7 @@ func checkWebPhone(t *testing.T, c *control, addr string, pool *mediaPool, a, b 
 	if err := wsjson.Write(ctx, web, phoneMessage{Type: "hangup", ID: incoming.ID}); err != nil {
 		t.Fatal(err)
 	}
-	a.follow(inv, a.read("SIP/2.0 486").(*sip.Response), sip.ACK, false)
+	a.follow(inv, a.read("SIP/2.0 603").(*sip.Response), sip.ACK, false)
 	read(web, "end")
 	replacement := login(b.password)
 	defer replacement.CloseNow()

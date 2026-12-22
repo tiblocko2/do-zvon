@@ -20,6 +20,7 @@ type control struct {
 	mu         sync.RWMutex
 	allocation *allocation
 	records    *recordClient
+	events     *eventClient
 	gateway    *gateway
 	CompanyID  string            `json:"company_id,omitempty"`
 	BranchID   string            `json:"branch_id,omitempty"`
@@ -87,6 +88,7 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 	api.HandleFunc("PUT /api/accounts/{number}", requireRight(changePassword, c.writeAccount))
 	api.HandleFunc("DELETE /api/accounts/{number}", requireRight(deleteNumber, c.writeAccount))
 	api.HandleFunc("GET /api/recordings", requireRight(recordings, c.records.serve))
+	api.HandleFunc("GET /api/history", requireRight(viewHistory, c.history))
 	api.HandleFunc("GET /api/recordings/{id}", requireRight(recordings, c.records.serve))
 	static, _ := fs.Sub(assets, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
@@ -118,9 +120,10 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 			"subscription": c.allocation, "accounts_used": used, "accounts_limit": c.accountLimit(),
 			"recording_errors":     c.records.errors(),
 			"last_recording_error": last,
+			"outbox":               c.events.status(),
 			"capabilities": map[string]bool{
 				"options": true, "register": c.registrationEnabled(), "calls": c.callsEnabled(),
-				"recording": c.records != nil, "event_logger": false,
+				"recording": c.records != nil, "event_logger": c.events != nil,
 			},
 		})
 	}))

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <script src="/access.js" defer></script>
+  <script src="/history.js" defer></script>
 </head>
 <body>
   <main id="login">
@@ -66,6 +67,10 @@
         <a href="#users">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v5c0 5 5 9 9 11 4-2 9-6 9-11V6Z"/><path d="m8 12 3 3 5-6"/></svg>
           Доступ
+        </a>
+        <a href="#history">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2-6M3 3v5h5m4-1v5l3 2"/></svg>
+          История
         </a>
         <a href="#records">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4"/></svg>
@@ -197,7 +202,7 @@
             <p id="password-note"></p>
             <div class="profile-grid">
               <label>Шаблон прав<select id="preset"></select></label>
-              <label>Видимость записей<select id="scope"><option value="own">Свой номер</option><option value="branch">Весь филиал</option></select></label>
+              <label>История и записи<select id="scope"><option value="own">Свой номер</option><option value="branch">Весь филиал</option></select></label>
             </div>
             <p id="scope-note"></p>
             <div id="permissions"></div>
@@ -208,7 +213,7 @@
                 <input id="preset-name" aria-label="Название шаблона" placeholder="Название шаблона" maxlength="64">
                 <button id="save-preset" class="secondary" type="button">Сохранить шаблон</button>
               </div>
-              <p>Сохраняются права и область записей без личных данных.</p>
+              <p>Сохраняются права и область доступа без личных данных.</p>
             </details>
             <button id="remove-preset" class="secondary" type="button" hidden>Удалить выбранный шаблон</button>
             <p id="profile-error" role="alert"></p>
@@ -218,6 +223,40 @@
             </footer>
           </form>
         </dialog>
+      </section>
+
+      <section id="history" tabindex="-1" class="panel">
+        <div class="section-heading">
+          <h2>История звонков</h2>
+          <span class="refresh" id="history-count"></span>
+        </div>
+        <p id="history-hint"></p>
+        <form id="history-filter">
+          <label>С даты<input type="date" name="since"></label>
+          <label>По дату<input type="date" name="until"></label>
+          <label>Номер<input name="number" inputmode="numeric" maxlength="12" pattern="[0-9]{2,12}" placeholder="Любой"></label>
+          <label>Направление<select name="direction">
+            <option value="">Все</option><option value="incoming">Входящие</option>
+            <option value="outgoing">Исходящие</option>
+          </select></label>
+          <label>Результат<select name="result">
+            <option value="">Все</option><option value="missed">Пропущенные</option>
+            <option value="answered">Отвечено</option><option value="no_answer">Нет ответа</option>
+            <option value="busy">Занято</option><option value="declined">Отклонено</option>
+            <option value="cancelled">Отменено</option><option value="unavailable">Недоступен</option>
+            <option value="failed">Ошибка</option>
+          </select></label>
+          <div class="controls">
+            <button type="submit">Показать</button>
+            <button type="reset" class="secondary">Сбросить</button>
+          </div>
+        </form>
+        <p id="history-error" role="alert"></p>
+        <div id="history-list"></div>
+        <div id="history-pages" class="controls" hidden>
+          <button type="button" class="secondary" id="newer">Новее</button>
+          <button type="button" class="secondary" id="older">Старее</button>
+        </div>
       </section>
 
       <section id="records" tabindex="-1" class="panel">
@@ -282,7 +321,7 @@
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M6 3h10a2 2 0 0 1 2 2v16H5a2 2 0 0 1 0-4h13M3 19V6a3 3 0 0 1 3-3m1 5h7m-7 4h5"/>
             </svg>
-            <div><h3>Журнал событий</h3><p>История звонков и события АТС в Event Logger</p></div>
+            <div><h3>Журнал событий</h3><p id="queue-info">История звонков и события АТС в Event Logger</p></div>
             <span class="status" id="event_logger"></span>
           </li>
           <li>

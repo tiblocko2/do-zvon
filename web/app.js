@@ -109,7 +109,7 @@ function renderRecords(data, rows) {
   }
 }
 
-async function downloadRecord(row, button) {
+async function downloadRecord(row, button, errorTarget = 'record-error') {
   button.disabled = true;
   try {
     const blob = await api('recordings/' + row.id + '?download=1', { audio: true });
@@ -119,7 +119,7 @@ async function downloadRecord(row, button) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   } catch (error) {
-    if (error.name !== 'AbortError') el('record-error').textContent = 'Не удалось скачать запись';
+    if (error.name !== 'AbortError') el(errorTarget).textContent = 'Не удалось скачать запись';
   } finally {
     button.disabled = false;
   }
@@ -138,8 +138,10 @@ async function playRecord(row, title) {
     const blob = await api('recordings/' + row.id, { audio: true, signal });
     if (signal.aborted) return;
     audio.src = URL.createObjectURL(blob);
-    el('download').onclick = () => downloadRecord(row, el('download'));
-    el('record-detail').textContent = `RTP-пакеты · слева ${row.packets[0]}, справа ${row.packets[1]} · пропущено при записи ${row.dropped}`;
+    el('download').onclick = () => downloadRecord(row, el('download'), 'record-detail');
+    el('record-detail').textContent = row.packets
+      ? `RTP-пакеты · слева ${row.packets[0]}, справа ${row.packets[1]} · пропущено при записи ${row.dropped}`
+      : new Date(row.started).toLocaleString('ru-RU');
     audio.hidden = false;
     el('download').hidden = !can('recordings.download');
     audio.play().catch(() => {});
@@ -194,6 +196,12 @@ function showNode(data, accounts) {
     const available = data.capabilities[id];
     status(id, available, available ? 'Доступно' : 'Недоступно');
   }
+  const queue = data.outbox;
+  status('event_logger', !!queue?.online, !queue ? 'Выключено' : queue.online ? 'Подключено' : 'Нет связи');
+  if (queue) {
+    el('queue-info').textContent = `В очереди · ${queue.pending} из ${queue.limit} · Потеряно с запуска АТС · ${queue.dropped}`;
+    el('queue-info').classList.toggle('blocked', queue.dropped > 0);
+  }
 }
 
 async function refresh(initial = false) {
@@ -211,6 +219,7 @@ async function refresh(initial = false) {
     if (signal.aborted) return;
     showNode(data, accounts);
     if (can('recordings.view')) renderRecords(data, records);
+    if (can('history.view')) updateHistory(data.capabilities.event_logger, records);
     if (directory) renderDirectory(directory, accounts);
   } catch (error) {
     if (signal.aborted) return;
@@ -251,7 +260,7 @@ function configurePortal(user) {
   el('identity').textContent = user.name + (user.login ? ' · ' + user.login : '');
   const sections = {
     overview: 'overview.view', services: 'overview.view', settings: 'settings.manage',
-    accounts: 'accounts.view', users: 'users.manage', records: 'recordings.view'
+    accounts: 'accounts.view', users: 'users.manage', history: 'history.view', records: 'recordings.view'
   };
   for (const [id, right] of Object.entries(sections)) {
     el(id).hidden = document.querySelector('nav a[href="#' + id + '"]').hidden = !can(right);

@@ -258,6 +258,8 @@ func (w *stereoWriter) append(r *Info, f audioFrame) error {
 
 var recordingID = regexp.MustCompile(`^[0-9]{13}-[A-Z2-7]{26,64}$`)
 
+func ValidID(id string) bool { return recordingID.MatchString(id) }
+
 func (s *recordStore) list(w http.ResponseWriter, req *http.Request) {
 	rows := []Info{}
 	if s != nil {

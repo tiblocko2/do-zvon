@@ -62,9 +62,14 @@ type recording struct {
 	frames  chan []byte
 	drops   atomic.Uint64
 	elapsed atomic.Int64
+	id      string
 }
 
 func (s *recordClient) start(from, to string) *recording {
+	return s.startTracked(from, to, nil)
+}
+
+func (s *recordClient) startTracked(from, to string, trace *callTrace) *recording {
 	if s == nil {
 		return nil
 	}
@@ -76,11 +81,15 @@ func (s *recordClient) start(from, to string) *recording {
 	default:
 	}
 	r := &recording{start: recorder.Start{From: from, To: to, Started: time.Now()}, frames: make(chan []byte, 256)}
+	trace.emit("recording", "")
 	s.wg.Go(func() {
 		if err := s.stream(r); err != nil {
+			trace.emit("recording_failed", "")
 			s.lastFailure.Store(&r.start)
 			s.failures.Add(1)
 			log.Printf("Recorder: %v", err)
+		} else {
+			trace.emit("saved", r.id)
 		}
 	})
 	return r
@@ -140,8 +149,13 @@ func (s *recordClient) stream(r *recording) error {
 			if err = wsjson.Write(ctx, conn, recorder.End{Elapsed: elapsed, Dropped: r.drops.Load()}); err != nil {
 				return err
 			}
-			var id string
-			return wsjson.Read(ctx, conn, &id)
+			if err := wsjson.Read(ctx, conn, &r.id); err != nil {
+				return err
+			}
+			if !recorder.ValidID(r.id) {
+				return errors.New("invalid Recorder acknowledgement")
+			}
+			return nil
 		}
 		err = conn.Write(ctx, websocket.MessageBinary, frame)
 		cancel()
