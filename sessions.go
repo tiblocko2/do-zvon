@@ -86,20 +86,24 @@ func (c *control) loginHandler() http.HandlerFunc {
 	}
 }
 
+func (c *control) principal(admin, key string) *storedUser {
+	var u *storedUser
+	if admin != "" && subtle.ConstantTimeCompare([]byte(key), []byte(admin)) == 1 {
+		u = &storedUser{portalUser: portalUser{Name: "Администратор узла", policy: fullAccess}}
+	} else {
+		c.mu.RLock()
+		s, ok := c.sessions[key]
+		if ok && s.expires.After(time.Now()) && !s.user.Disabled && c.Access.Users[s.user.Login] == s.user {
+			u = s.user
+		}
+		c.mu.RUnlock()
+	}
+	return u
+}
+
 func (c *control) protected(admin string, api http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		key := bearer(r)
-		var u *storedUser
-		if admin != "" && subtle.ConstantTimeCompare([]byte(key), []byte(admin)) == 1 {
-			u = &storedUser{portalUser: portalUser{Name: "Администратор узла", policy: fullAccess}}
-		} else {
-			c.mu.RLock()
-			s, ok := c.sessions[key]
-			if ok && s.expires.After(time.Now()) && !s.user.Disabled && c.Access.Users[s.user.Login] == s.user {
-				u = s.user
-			}
-			c.mu.RUnlock()
-		}
+		u := c.principal(admin, bearer(r))
 		if u == nil {
 			w.WriteHeader(401)
 			return

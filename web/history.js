@@ -5,6 +5,8 @@ const results = new Map(Array.from(filters.elements.result.options, item => [ite
 const directions = { internal: 'Внутренний', incoming: 'Входящий', outgoing: 'Исходящий' };
 const recordingStates = { off: 'Без записи', pending: 'Сохранение…', saved: 'Запись сохранена', failed: 'Сбой записи' };
 const changes = {
+  live_transfer: 'Перевод из портала', live_hangup: 'Завершение из портала', live_listen: 'Прослушивание',
+  live_whisper: 'Подсказка оператору', live_barge: 'Участие', live_disconnect: 'Супервизор отключился',
   started: 'Начало вызова', ringing: 'Идёт вызов', answered: 'Ответ',
   recording: 'Запись включена', saved: 'Запись сохранена', recording_failed: 'Сбой записи',
   hold: 'Удержание', resume: 'Возврат к разговору', consult: 'Консультация', blind: 'Слепой перевод',
@@ -12,6 +14,7 @@ const changes = {
   recall: 'Возврат с парковки', retrieve: 'Снятие с парковки', ended: 'Завершение вызова'
 };
 const reasons = {
+  admin: 'Завершено из портала',
   switch: 'Смена участников',
   caller: 'Завершил звонящий', callee: 'Завершил ответивший', cancel: 'Отменил звонящий',
   no_ack: 'Нет подтверждения ответа', error: 'Ошибка соединения', limit: 'Достигнут лимит времени'
@@ -59,7 +62,7 @@ function historyRow(row) {
   for (const ev of row.events) {
     const line = document.createElement('p');
     const text = reasons[ev.reason] || changes[ev.kind];
-    line.textContent = clock.format(new Date(ev.at)) + ' · ' + text + (ev.code ? ' · SIP ' + ev.code : '');
+    line.textContent = [clock.format(new Date(ev.at)), text, ev.actor, ev.target, ev.code && 'SIP ' + ev.code].filter(Boolean).join(' · ');
     timeline.append(line);
   }
   const recording = recentAudio.get(row.recording_id);

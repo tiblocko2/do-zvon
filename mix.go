@@ -30,6 +30,7 @@ func (b *mediaBridge) remove(p *mediaPeer) {
 }
 
 func (b *mediaBridge) switchTo(left, right, held, third *mediaPeer) {
+	b.disconnectMonitor()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for p := range b.peers {
@@ -57,7 +58,7 @@ func (b *mediaBridge) recordingFor(from, to, third string, t *callTrace) {
 func (b *mediaBridge) route(p *mediaPeer, packet *rtp.Packet, data []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.third != nil {
+	if b.third != nil || b.monitor != nil {
 		if p != b.pair[0] && p != b.pair[1] && p != b.third {
 			return
 		}
@@ -66,17 +67,20 @@ func (b *mediaBridge) route(p *mediaPeer, packet *rtp.Packet, data []byte) {
 			decode = g711.DecodeAlawFrame
 		}
 		// Bound each participant's jitter buffer to 120 ms.
-		if len(p.samples)+len(packet.Payload) > 960 {
+		if len(p.samples)+len(packet.Payload) <= 960 {
+			for _, v := range packet.Payload {
+				p.samples = append(p.samples, decode(v))
+			}
+		}
+		if b.third != nil {
 			return
 		}
-		for _, v := range packet.Payload {
-			p.samples = append(p.samples, decode(v))
-		}
-		return
 	}
 	for i, src := range b.pair {
 		if src == p {
-			b.pair[1-i].send(data)
+			if b.monitor == nil || !b.monitor.speaksTo(1-i) {
+				b.pair[1-i].send(data)
+			}
 			if b.record != nil {
 				b.record.push(i, data)
 			}
@@ -140,8 +144,81 @@ func (b *mediaBridge) generate() {
 			b.held.send(renderPacket(h, musicFrame(tick)))
 		} else if b.third != nil {
 			b.mix(h)
+		} else if b.monitor != nil {
+			b.supervise(h)
 		}
 		b.mu.Unlock()
+	}
+}
+
+type supervision struct {
+	mode         string
+	side         int
+	audio, voice chan pcmFrame
+	stop, done   chan struct{}
+	disconnected func()
+}
+
+func newSupervision() *supervision {
+	return &supervision{audio: make(chan pcmFrame, 5), voice: make(chan pcmFrame, 5), stop: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (m *supervision) speaksTo(side int) bool {
+	return m.mode == "barge" || m.mode == "whisper" && m.side == side
+}
+
+func (b *mediaBridge) connectMonitor(m *supervision) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.monitor = m
+	if !b.started {
+		b.started = true
+		b.wg.Go(b.generate)
+	}
+}
+
+// The monitor is scoped to this exact pair. Never follow a transfer,
+// a private consultation or a conference, even with the same call ID.
+func (b *mediaBridge) disconnectMonitor() {
+	if b == nil || b.monitor == nil {
+		return
+	}
+	b.mu.Lock()
+	m := b.monitor
+	b.monitor = nil
+	for _, p := range b.pair {
+		p.samples = nil
+	}
+	b.mu.Unlock()
+	close(m.done)
+	m.disconnected()
+}
+
+func (b *mediaBridge) supervise(h rtp.Header) {
+	m := b.monitor
+	var input [2]pcmFrame
+	for i, p := range b.pair {
+		n := copy(input[i][:], p.samples)
+		p.samples = p.samples[:copy(p.samples, p.samples[n:])]
+	}
+	select {
+	case m.audio <- mixed(input[0], input[1]):
+	default:
+	}
+	var voice pcmFrame
+	select {
+	case voice = <-m.voice:
+	default:
+	}
+	for i, p := range b.pair {
+		if !m.speaksTo(i) {
+			continue
+		}
+		audio := input[1-i]
+		if voice != (pcmFrame{}) {
+			audio = mixed(audio, voice)
+		}
+		p.send(renderPacket(h, audio))
 	}
 }
 

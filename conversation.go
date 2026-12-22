@@ -26,6 +26,9 @@ type conversation struct {
 	park                      string
 	recall                    <-chan time.Time
 	conference                bool
+	view                      liveCall
+	started                   time.Time
+	admin                     chan liveCommand
 }
 
 type operation struct {
@@ -121,12 +124,14 @@ func (r *conversation) invite(from, to string, peer binding, body []byte) *sip.R
 }
 
 func (r *conversation) cleanup() {
+	r.bridge.disconnectMonitor()
 	close(r.done)
 	if r.pending != nil {
 		r.abort(487)
 	}
 	s := r.s
 	s.mu.Lock()
+	delete(s.active, r.view.ID)
 	for _, index := range []map[string]*conversation{s.busy, s.parked, s.ringing} {
 		for n, owner := range index {
 			if owner == r {
@@ -186,6 +191,7 @@ func (r *conversation) other(l *leg) *leg {
 }
 
 func (r *conversation) publish(code int) {
+	r.updateLive()
 	if r.park != "" {
 		r.notify(r.left, "parked", r.park, 0)
 		return
@@ -215,12 +221,27 @@ func (r *conversation) publish(code int) {
 
 func (r *conversation) run(limit <-chan time.Time) {
 	r.hangup = r.left.hangup
+	r.started = time.Now()
+	r.admin = make(chan liveCommand)
+	r.updateLive()
 	for {
+		var detach <-chan struct{}
+		if r.bridge.monitor != nil {
+			detach = r.bridge.monitor.stop
+		}
 		var result <-chan dialResult
 		if r.pending != nil {
 			result = r.pending.result
 		}
 		select {
+		case <-detach:
+			r.bridge.disconnectMonitor()
+		case cmd := <-r.admin:
+			code := r.manage(cmd)
+			cmd.reply <- code
+			if cmd.action == "hangup" && code == 0 {
+				return
+			}
 		case op := <-r.commands:
 			op.reply <- r.apply(op)
 		case res := <-result:

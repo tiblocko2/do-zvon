@@ -25,6 +25,7 @@ type callSwitch struct {
 	busy            map[string]*conversation
 	ringing, parked map[string]*conversation
 	dialogs         map[string]*leg
+	active          map[string]*conversation
 }
 type leg struct {
 	number string
@@ -58,6 +59,7 @@ func installCalls(ua *sipgo.UserAgent, srv *sipgo.Server, c *control, listen, ad
 		dialogs:     make(map[string]*leg),
 	}
 	c.switchboard = s
+	s.active = make(map[string]*conversation)
 	srv.OnInvite(s.invite)
 	srv.OnAck(s.inDialog)
 	srv.OnBye(s.inDialog)

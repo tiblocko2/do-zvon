@@ -10,6 +10,7 @@
   <script src="/app.js" defer></script>
   <script src="/access.js" defer></script>
   <script src="/history.js" defer></script>
+  <script src="/live.js" defer></script>
 </head>
 <body>
   <main id="login">
@@ -67,6 +68,10 @@
         <a href="#users">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v5c0 5 5 9 9 11 4-2 9-6 9-11V6Z"/><path d="m8 12 3 3 5-6"/></svg>
           Доступ
+        </a>
+        <a href="#live">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg>
+          Активные звонки
         </a>
         <a href="#history">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2-6M3 3v5h5m4-1v5l3 2"/></svg>
@@ -202,11 +207,11 @@
             <p id="password-note"></p>
             <div class="profile-grid">
               <label>Шаблон прав<select id="preset"></select></label>
-              <label>История и записи<select id="scope"><option value="own">Свой номер</option><option value="branch">Весь филиал</option></select></label>
+              <label>Область звонков<select id="scope"><option value="own">Свой номер</option><option value="branch">Весь филиал</option></select></label>
             </div>
             <p id="scope-note"></p>
             <div id="permissions"></div>
-            <p id="owner-note" hidden>Управление пользователями даёт полный доступ к филиалу, включая записи и смену паролей.</p>
+            <p id="owner-note" hidden>Управление пользователями позволяет менять пароли и права всего филиала. Проверьте отдельно права на активные звонки.</p>
             <details id="custom">
               <summary>Сохранить как новый шаблон</summary>
               <div class="controls">
@@ -225,6 +230,19 @@
         </dialog>
       </section>
 
+      <section id="live" tabindex="-1" class="panel">
+        <div class="section-heading">
+          <h2>Активные звонки</h2>
+          <span class="refresh" id="live-count"></span>
+        </div>
+        <p id="live-note">Установленные соединения. Действия супервизора фиксируются в журнале.</p>
+        <div class="controls" id="live-audio" hidden>
+          <span id="live-mode" role="status"></span>
+          <button id="live-stop" class="secondary" type="button">Отключиться от разговора</button>
+        </div>
+        <p id="live-error" role="alert"></p>
+        <div id="live-list"></div>
+      </section>
       <section id="history" tabindex="-1" class="panel">
         <div class="section-heading">
           <h2>История звонков</h2>

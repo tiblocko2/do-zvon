@@ -127,7 +127,7 @@ func (p *phone) follow(inv *sip.Request, res *sip.Response, method sip.RequestMe
 
 func TestInternalCalls(t *testing.T) {
 	for _, scenario := range []string{"caller-bye", "callee-bye", "cancel", "busy", "wrong-password", "offline", "timeout", "forged-bye", "cancel-race", "unregistered", "foreign-domain", "bad-offer", "bad-answer", "recorder-offline", "logger-offline", "web-phone",
-		"hold", "blind", "consult", "return", "decline", "conference", "park", "recall", "pickup", "cancel-consult", "consult-timeout"} {
+		"hold", "blind", "consult", "return", "decline", "conference", "park", "recall", "pickup", "cancel-consult", "consult-timeout", "live", "portal-transfer"} {
 		t.Run(scenario, func(t *testing.T) {
 			ua, err := sipgo.NewUA()
 			if err != nil {
@@ -175,7 +175,7 @@ func TestInternalCalls(t *testing.T) {
 			}
 			a, b := create("101"), create("102")
 			switch scenario {
-			case "hold", "blind", "consult", "return", "decline", "conference", "park", "recall", "pickup", "cancel-consult", "consult-timeout":
+			case "hold", "blind", "consult", "return", "decline", "conference", "park", "recall", "pickup", "cancel-consult", "consult-timeout", "live", "portal-transfer":
 				checkControls(t, c, a, b, create("103"), scenario)
 				return
 			case "logger-offline":

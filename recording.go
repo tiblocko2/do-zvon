@@ -58,6 +58,7 @@ func (s *recordClient) stop() {
 }
 
 type recording struct {
+	failed  atomic.Bool
 	start   recorder.Start
 	frames  chan []byte
 	drops   atomic.Uint64
@@ -84,6 +85,7 @@ func (s *recordClient) startTracked(from, to, third string, trace *callTrace) *r
 	trace.emit("recording", "")
 	s.wg.Go(func() {
 		if err := s.stream(r); err != nil {
+			r.failed.Store(true)
 			trace.emit("recording_failed", "")
 			s.lastFailure.Store(&r.start)
 			s.failures.Add(1)

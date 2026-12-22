@@ -316,7 +316,7 @@ li p { margin-top: 4px; }
 #user-editor::backdrop { background: #000b; }
 #user-editor label { margin: 0; min-width: 0; }
 #user-editor input:read-only { color: var(--muted); }
-#user-editor select, #history-filter select {
+#user-editor select, #history-filter select, #live select {
   display: block;
   width: 100%;
   font: inherit;
@@ -357,7 +357,23 @@ li p { margin-top: 4px; }
   #add-user { font-size: 14px; padding-inline: 12px; }
 }
 
-#history { grid-column: 1 / -1; }
+#live, #history { grid-column: 1 / -1; }
+#live-note, #live-error, #live-list, #live-audio { margin-top: 12px; }
+#live-error, #live button.end { color: var(--error); }
+#live-mode, #live time { color: var(--mint); }
+#live .controls { flex-wrap: wrap; gap: 8px; }
+#live-list { color: var(--secondary); font-size: 14px; }
+#live-list article { border-top: 1px solid var(--line); padding: 14px 0; }
+#live-list strong { color: var(--text); font-size: 16px; overflow-wrap: anywhere; }
+#live-list .controls { margin-top: 10px; }
+#live button, #live select, #live input { min-height: 38px; padding: 6px 10px; font-size: 14px; }
+#live select { width: auto; max-width: 100%; }
+#live select:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+#live input { width: 140px; }
+#live-audio { border-left: 2px solid var(--mint); padding-left: 12px; justify-content: space-between; }
+@media (min-width: 701px) {
+  #permissions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 #history-hint, #history-error { margin-top: 12px; }
 #history-error, #history .missed { color: var(--error); }
 #history-filter { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 12px; align-items: end; }

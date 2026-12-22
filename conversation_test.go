@@ -123,6 +123,9 @@ func checkControls(t *testing.T, c *control, a, b, d *phone, scenario string) {
 	control(b, "wrong", "hold", "", 403)
 	final := b
 	switch scenario {
+	case "live":
+		testLive(t, c, a, b, id, toA, toB)
+		return
 	case "pickup":
 	case "hold":
 		control(b, id, "hold", "", 0)
@@ -138,7 +141,7 @@ func checkControls(t *testing.T, c *control, a, b, d *phone, scenario string) {
 		control(b, id, "resume", "", 0)
 		drain(a)
 		checkAudio(t, a.media, b.media, toA, toB, "0")
-	case "park", "recall", "blind", "consult", "return", "conference", "decline", "cancel-consult", "consult-timeout":
+	case "park", "recall", "blind", "consult", "return", "conference", "decline", "cancel-consult", "consult-timeout", "portal-transfer":
 		switch scenario {
 		case "park", "recall":
 			control(b, id, "park", "", 0)
@@ -151,6 +154,11 @@ func checkControls(t *testing.T, c *control, a, b, d *phone, scenario string) {
 			}
 		case "blind":
 			control(b, id, "blind", d.number, 0)
+		case "portal-transfer":
+			p := portalTest{t, c.handler("root", "")}
+			row := p.live()
+			p.call("root", "POST", "live/"+row.ID, `{"action":"transfer","side":"102","target":"103"}`, 204)
+			p.call("root", "POST", "live/"+row.ID, `{"action":"hangup"}`, 404)
 		default:
 			control(b, id, "consult", "999", 404)
 			control(b, id, "consult", d.number, 0)
@@ -176,8 +184,8 @@ func checkControls(t *testing.T, c *control, a, b, d *phone, scenario string) {
 			break
 		}
 		thirdOK, toD := d.acceptCall(toThird)
-		if scenario == "blind" || scenario == "park" || scenario == "recall" {
-			if scenario == "blind" {
+		if scenario == "blind" || scenario == "park" || scenario == "recall" || scenario == "portal-transfer" {
+			if scenario == "blind" || scenario == "portal-transfer" {
 				b.acceptBye()
 			}
 			final = d

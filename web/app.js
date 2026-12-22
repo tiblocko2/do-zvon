@@ -260,7 +260,7 @@ function configurePortal(user) {
   el('identity').textContent = user.name + (user.login ? ' · ' + user.login : '');
   const sections = {
     overview: 'overview.view', services: 'overview.view', settings: 'settings.manage',
-    accounts: 'accounts.view', users: 'users.manage', history: 'history.view', records: 'recordings.view'
+    accounts: 'accounts.view', users: 'users.manage', live: 'live.view', history: 'history.view', records: 'recordings.view'
   };
   for (const [id, right] of Object.entries(sections)) {
     el(id).hidden = document.querySelector('nav a[href="#' + id + '"]').hidden = !can(right);
@@ -284,6 +284,7 @@ el('auth').addEventListener('submit', async event => {
     el('auth').reset();
     el('login').hidden = true;
     el('workspace').hidden = false;
+    if (can('live.view')) pollLive();
     selectSection();
     el('branch').focus();
   } catch (error) {
@@ -357,6 +358,7 @@ el('account').onsubmit = async event => {
 };
 
 function endSession(message = '') {
+  disconnectLive();
   session.abort();
   pendingRefresh?.abort();
   clearTimeout(timer);

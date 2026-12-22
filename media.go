@@ -51,6 +51,7 @@ func (p *mediaPool) listen() (*net.UDPConn, error) {
 }
 
 type mediaBridge struct {
+	monitor        *supervision
 	caller, callee *net.UDPConn
 	ip             netip.Addr
 	offer          audio

@@ -18,6 +18,8 @@ type Call struct {
 }
 
 type Change struct {
+	Actor       string    `json:"actor,omitempty"`
+	Target      string    `json:"target,omitempty"`
 	EventID     string    `json:"event_id"`
 	At          time.Time `json:"at"`
 	Kind        string    `json:"kind"`
@@ -63,8 +65,10 @@ func (e Event) Valid() bool {
 		return false
 	}
 	switch e.Kind {
+	case "live_transfer", "live_hangup", "live_listen", "live_whisper", "live_barge", "live_disconnect":
+		return len(e.Actor) > 0 && len(e.Actor) <= 64 && (e.Target == "" || number.MatchString(e.Target))
 	case "ended":
-		return e.Code >= 200 && e.Code <= 699 && slices.Contains([]string{"caller", "callee", "limit", "no_ack", "error", "cancel", "response", "switch"}, e.Reason)
+		return e.Code >= 200 && e.Code <= 699 && slices.Contains([]string{"caller", "callee", "limit", "no_ack", "error", "cancel", "response", "switch", "admin"}, e.Reason)
 	case "saved":
 		return e.RecordingID != "" && e.Code == 0 && e.Reason == ""
 	case "started", "ringing", "answered", "recording", "recording_failed", "hold", "resume", "park", "pickup", "blind", "consult", "transfer", "conference", "retrieve", "recall":

@@ -8,6 +8,10 @@ const groups = [
     ['recordings.view', 'Список разговоров'], ['recordings.play', 'Прослушивание'],
     ['recordings.download', 'Скачивание WAV']
   ]],
+  ['Активные звонки', [
+    ['live.view', 'Просмотр звонков'], ['live.transfer', 'Перевод'], ['live.hangup', 'Завершение'],
+    ['live.listen', 'Прослушивание'], ['live.whisper', 'Подсказка оператору'], ['live.barge', 'Участие']
+  ]],
   ['Управление', [
     ['overview.view', 'Обзор и сервисы'], ['settings.manage', 'Смена домена'],
     ['users.manage', 'Полный доступ и пользователи']
@@ -76,13 +80,13 @@ function renderDirectory(data, accounts) {
 
 function updateRights(key) {
   const owner = checks.get('users.manage');
-  if (key && key !== 'users.manage' && key !== 'history.view') owner.checked = false;
+  if (key && key !== 'users.manage' && key !== 'history.view' && !key.startsWith('live.')) owner.checked = false;
   if (owner.checked && key === 'users.manage') {
     for (const input of checks.values()) input.checked = true;
     el('scope').value = 'branch';
   }
   el('owner-note').hidden = !owner.checked;
-  for (const group of ['accounts', 'recordings']) {
+  for (const group of ['accounts', 'recordings', 'live']) {
     const parent = checks.get(group + '.view');
     if (key === parent.value && !parent.checked) {
       for (const input of checks.values()) {
@@ -93,8 +97,15 @@ function updateRights(key) {
     }
   }
   const own = el('scope').value === 'own';
-  el('scope').disabled = owner.checked || (!checks.get('recordings.view').checked && !checks.get('history.view').checked);
+  for (const [right, input] of checks) {
+    if (right.startsWith('live.') && right !== 'live.view') {
+      input.disabled = own;
+      if (own) input.checked = false;
+    }
+  }
+  el('scope').disabled = owner.checked || !['recordings.view', 'history.view', 'live.view'].some(right => checks.get(right).checked);
   el('scope-note').textContent = el('scope').disabled ? '' : !own ? 'Выбранные права действуют для звонков всего филиала.'
+    : checks.get('live.view').checked ? 'Управление и подключение доступны только для области «Весь филиал». Смена области затронет также историю и записи.'
     : el('linked-number').value ? 'Доступны звонки с момента привязки номера.'
     : 'Пока номер не выбран, история и записи будут пустыми.';
 }

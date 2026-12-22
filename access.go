@@ -22,6 +22,12 @@ const (
 	deleteNumber   = "accounts.delete"
 	settings       = "settings.manage"
 	viewHistory    = "history.view"
+	viewLive       = "live.view"
+	moveLive       = "live.transfer"
+	endLive        = "live.hangup"
+	hearLive       = "live.listen"
+	coachLive      = "live.whisper"
+	joinLive       = "live.barge"
 	recordings     = "recordings.view"
 	listen         = "recordings.play"
 	download       = "recordings.download"
@@ -37,7 +43,7 @@ func (p policy) allows(right string) bool {
 	return slices.Contains(p.Rights, right)
 }
 
-var fullAccess = policy{[]string{overview, numbers, createNumber, changePassword, deleteNumber, settings, recordings, listen, download, manageAccess, viewHistory}, "branch"}
+var fullAccess = policy{[]string{overview, numbers, createNumber, changePassword, deleteNumber, settings, recordings, listen, download, manageAccess, viewHistory, viewLive, moveLive, endLive, hearLive, coachLive, joinLive}, "branch"}
 
 func (p policy) valid() bool {
 	if p.Rights == nil || (p.Scope != "branch" && p.Scope != "own") {
@@ -53,6 +59,9 @@ func (p policy) valid() bool {
 	if (seen[listen] || seen[download]) && !seen[recordings] {
 		return false
 	}
+	if (seen[moveLive] || seen[endLive] || seen[hearLive] || seen[coachLive] || seen[joinLive]) && (!seen[viewLive] || p.Scope != "branch") {
+		return false
+	}
 	if (seen[createNumber] || seen[changePassword] || seen[deleteNumber]) && !seen[numbers] {
 		return false
 	}
@@ -65,7 +74,7 @@ func (p policy) valid() bool {
 			return false
 		}
 		for _, right := range fullAccess.Rights {
-			if right != viewHistory && !seen[right] {
+			if right != viewHistory && !strings.HasPrefix(right, "live.") && !seen[right] {
 				return false
 			}
 		}
@@ -82,11 +91,11 @@ type roleTemplate struct {
 var standardTemplates = []roleTemplate{
 	{Name: "Владелец компании", policy: fullAccess},
 	{Name: "Администратор АТС", policy: policy{[]string{overview, numbers, createNumber, changePassword, deleteNumber, settings}, "own"}},
-	{Name: "Руководитель филиала", policy: policy{[]string{overview, numbers, viewHistory, recordings, listen}, "branch"}},
+	{Name: "Руководитель филиала", policy: policy{[]string{overview, numbers, viewHistory, viewLive, recordings, listen}, "branch"}},
 	{Name: "Руководитель отдела", policy: policy{[]string{viewHistory, recordings, listen}, "own"}},
-	{Name: "Супервизор", policy: policy{[]string{numbers, viewHistory, recordings, listen}, "own"}},
+	{Name: "Супервизор", policy: policy{[]string{numbers, viewHistory, viewLive, recordings, listen}, "own"}},
 	{Name: "Контроль качества", policy: policy{[]string{viewHistory, recordings, listen}, "branch"}},
-	{Name: "Оператор", policy: policy{[]string{viewHistory, recordings, listen}, "own"}},
+	{Name: "Оператор", policy: policy{[]string{viewHistory, viewLive, recordings, listen}, "own"}},
 	{Name: "Сотрудник", policy: policy{[]string{viewHistory, recordings}, "own"}},
 	{Name: "Аналитик", policy: policy{[]string{overview, viewHistory, recordings}, "branch"}},
 	{Name: "Техническая поддержка", policy: policy{[]string{overview, numbers}, "own"}},

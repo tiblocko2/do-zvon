@@ -120,6 +120,10 @@ func (c *control) history(w http.ResponseWriter, r *http.Request) {
 		}
 		for j := range row.Events {
 			row.Events[j].RecordingID = ""
+			if user.Scope != "branch" || !user.allows(viewLive) {
+				row.Events[j].Actor = ""
+				row.Events[j].Target = ""
+			}
 		}
 	}
 	respondJSON(w, page)

@@ -76,6 +76,7 @@ func (c *control) persist(domain, realm string, accounts map[string]string, acce
 func (c *control) handler(token, sipAddress string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /phone/socket", c.phoneSocket)
+	mux.HandleFunc("GET /live/socket", c.liveSocket(token))
 	api := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", c.loginHandler())
 	api.HandleFunc("GET /api/session", c.sessionInfo)
@@ -92,6 +93,8 @@ func (c *control) handler(token, sipAddress string) http.Handler {
 	api.HandleFunc("DELETE /api/accounts/{number}", requireRight(deleteNumber, c.writeAccount))
 	api.HandleFunc("GET /api/recordings", requireRight(recordings, c.records.serve))
 	api.HandleFunc("GET /api/history", requireRight(viewHistory, c.history))
+	api.HandleFunc("GET /api/live", requireRight(viewLive, c.liveList))
+	api.HandleFunc("POST /api/live/{id}", requireRight(viewLive, c.liveAction))
 	api.HandleFunc("GET /api/recordings/{id}", requireRight(recordings, c.records.serve))
 	static, _ := fs.Sub(assets, "web")
 	mux.Handle("/", http.FileServer(http.FS(static)))
